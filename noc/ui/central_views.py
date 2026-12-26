@@ -27,12 +27,21 @@ def montar_acompanhamento(self):
 
 def montar_pendencias(self):
     ttk.Label(self.pendencias, text="Atendimentos ativos, ordenados pela próxima ação. Dê dois cliques para abrir.").pack(anchor="w", pady=6)
-    self.lista_pendencias = ttk.Treeview(self.pendencias, columns=("resumo", "estado", "acao", "prazo"), show="headings")
-    for coluna, titulo in (("resumo", "Atendimento"), ("estado", "Estado local"), ("acao", "Próxima ação"), ("prazo", "Prazo")):
+    area = ttk.Frame(self.pendencias)
+    area.pack(fill="both", expand=True)
+    self.lista_pendencias = ttk.Treeview(area, columns=("resumo", "estado", "acao", "prazo"), show="headings")
+    for coluna, titulo, largura in (("resumo", "Atendimento", 260), ("estado", "Estado local", 150), ("acao", "Próxima ação", 220), ("prazo", "Prazo", 140)):
         self.lista_pendencias.heading(coluna, text=titulo)
-        self.lista_pendencias.column(coluna, width=200)
+        self.lista_pendencias.column(coluna, width=largura, minwidth=80, stretch=True)
     self.lista_pendencias.tag_configure("vencida", background="#fef2f2", foreground="#991b1b")
-    self.lista_pendencias.pack(fill="both", expand=True)
+    vertical = ttk.Scrollbar(area, orient="vertical", command=self.lista_pendencias.yview)
+    horizontal = ttk.Scrollbar(area, orient="horizontal", command=self.lista_pendencias.xview)
+    self.lista_pendencias.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+    self.lista_pendencias.grid(row=0, column=0, sticky="nsew")
+    vertical.grid(row=0, column=1, sticky="ns")
+    horizontal.grid(row=1, column=0, sticky="ew")
+    area.columnconfigure(0, weight=1)
+    area.rowconfigure(0, weight=1)
     self.lista_pendencias.bind("<Double-1>", lambda _: self.executar(self.abrir_pendencia))
 
 
@@ -42,13 +51,22 @@ def montar_agenda(self):
     for texto, funcao in (("Nova rotina", self.nova_rotina), ("Registrar execução", self.execucao),
                           ("Abrir dashboard", self.abrir_dashboard), ("Pausar / retomar", self.pausar_rotina)):
         ttk.Button(botoes, text=texto, command=lambda f=funcao: self.executar(f)).pack(side="left", padx=3)
-    self.lista_agenda = ttk.Treeview(self.agenda, columns=("titulo", "prazo", "estado", "responsavel"), show="headings", height=8)
-    for c, titulo in (("titulo", "Rotina"), ("prazo", "Próxima execução"), ("estado", "Estado"), ("responsavel", "Responsável")):
+    area = ttk.Frame(self.agenda)
+    area.pack(fill="both", expand=True, pady=8)
+    self.lista_agenda = ttk.Treeview(area, columns=("titulo", "prazo", "estado", "responsavel"), show="headings", height=8)
+    for c, titulo, largura in (("titulo", "Rotina", 240), ("prazo", "Próxima execução", 160), ("estado", "Estado", 130), ("responsavel", "Responsável", 150)):
         self.lista_agenda.heading(c, text=titulo)
-        self.lista_agenda.column(c, width=190)
+        self.lista_agenda.column(c, width=largura, minwidth=80, stretch=True)
     self.lista_agenda.tag_configure("vencida", background="#fef2f2", foreground="#991b1b")
     self.lista_agenda.tag_configure("pausada", foreground="#667085")
-    self.lista_agenda.pack(fill="both", expand=True, pady=8)
+    vertical = ttk.Scrollbar(area, orient="vertical", command=self.lista_agenda.yview)
+    horizontal = ttk.Scrollbar(area, orient="horizontal", command=self.lista_agenda.xview)
+    self.lista_agenda.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+    self.lista_agenda.grid(row=0, column=0, sticky="nsew")
+    vertical.grid(row=0, column=1, sticky="ns")
+    horizontal.grid(row=1, column=0, sticky="ew")
+    area.columnconfigure(0, weight=1)
+    area.rowconfigure(0, weight=1)
     self.lista_agenda.bind("<<TreeviewSelect>>", lambda _: self.detalhar_rotina())
     self.detalhe_rotina = texto_area(self.agenda, altura=5)
 
@@ -78,10 +96,15 @@ def montar_relatorios(self):
         ttk.Label(linha, text=rotulo).pack(side="left")
         ttk.Entry(linha, textvariable=var, width=27).pack(side="left", padx=5)
     botoes = ttk.Frame(self.relatorios)
-    botoes.pack(fill="x", pady=6)
-    for texto, funcao in (("Diário", self.gerar_diario), ("Passagem", self.gerar_passagem), ("Indicadores", self.gerar_indicadores),
-                          ("Exportar CSV", self.exportar), ("Resumo com IA", self.ia_resumo), ("Registrar recebimento", self.receber_turno)):
+    botoes.pack(fill="x", pady=(6, 2))
+    ttk.Button(botoes, text="Relatório semanal (7 dias)", style="Principal.TButton",
+               command=lambda: self.executar(self.gerar_semanal)).pack(side="left", padx=(0, 4))
+    for texto, funcao in (("Diário", self.gerar_diario), ("Passagem", self.gerar_passagem), ("Indicadores", self.gerar_indicadores)):
         ttk.Button(botoes, text=texto, command=lambda f=funcao: self.executar(f)).pack(side="left", padx=2)
+    acoes_rel = ttk.Frame(self.relatorios)
+    acoes_rel.pack(fill="x", pady=(2, 4))
+    for texto, funcao in (("Resumo executivo IA", self.ia_resumo), ("Exportar CSV", self.exportar), ("Registrar recebimento", self.receber_turno)):
+        ttk.Button(acoes_rel, text=texto, command=lambda f=funcao: self.executar(f)).pack(side="left", padx=(0, 4))
     filtros = ttk.Frame(self.relatorios)
     filtros.pack(fill="x", pady=4)
     self.recorrencia_periodo = tk.BooleanVar(self.janela, False)
@@ -94,5 +117,7 @@ def montar_relatorios(self):
     ttk.Label(self.relatorios, text="Recorrência: tickets distintos por perfil, serviço e resumo. Gere novamente após mudar os filtros.",
               wraplength=850).pack(anchor="w")
     self.relatorio = texto_area(self.relatorios)
-    ttk.Button(self.relatorios, text="Exportar PDF do texto exibido", command=lambda: self.executar(self.exportar_relatorio_pdf)).pack(anchor="e", pady=3)
-    ttk.Button(self.relatorios, text="Copiar texto exibido", command=lambda: self.executar(lambda: pyperclip.copy(self.relatorio.get("1.0", "end-1c")))).pack(anchor="e")
+    rodape_rel = ttk.Frame(self.relatorios)
+    rodape_rel.pack(fill="x", pady=(4, 0))
+    ttk.Button(rodape_rel, text="Copiar texto exibido", command=lambda: self.executar(lambda: pyperclip.copy(self.relatorio.get("1.0", "end-1c")))).pack(side="right")
+    ttk.Button(rodape_rel, text="Exportar PDF do texto exibido", command=lambda: self.executar(self.exportar_relatorio_pdf)).pack(side="right", padx=(0, 6))

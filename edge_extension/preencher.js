@@ -24,6 +24,19 @@ export async function preencherFormulario(dados) {
     const escopo = assunto?.closest("section.tab-ticket, form, .ticket-form, .container-ticket, body") || document;
 
     const jq = window.jQuery || window.$;
+    async function aguardarAjaxEstavel(maxTentativas = 25, intervalo = 100) {
+      if (!jq) return;
+      let estavel = 0;
+      for (let espera = 0; espera < maxTentativas; espera++) {
+        if (Number(jq.active || 0) > 0) {
+          estavel = 0;
+        } else {
+          estavel++;
+          if (estavel >= 2) return;
+        }
+        await new Promise(resolve => setTimeout(resolve, intervalo));
+      }
+    }
     const unico = seletor => {
       const elementos = Array.from(escopo.querySelectorAll(seletor));
       return elementos.length === 1 ? elementos[0] : null;
@@ -196,9 +209,7 @@ export async function preencherFormulario(dados) {
       jq(el).trigger({type: "change", val: escolhido.id, added: escolhido});
       const depois = s2.data?.();
       if (depois && String(depois.id) === String(escolhido.id)) {
-        for (let espera = 0; espera < 15 && Number(jq.active || 0) > 0; espera++) {
-          await new Promise(resolve => setTimeout(resolve, 100));
-        }
+        await aguardarAjaxEstavel(25, 100);
         return true;
       }
     }
@@ -652,9 +663,19 @@ export async function preencherFormulario(dados) {
    try {
      const servicoFinal = resolverServico(dados);
      if (servicoFinal) {
-       // A última checagem apenas observa: não desfaz uma edição feita durante o upload.
+       await aguardarAjaxEstavel(25, 100);
        const alvosServico = localizarCampos(seletores.servico, ["servico"]).filter(emSecaoVisivel);
-       const confirmado = alvosServico.some(el => normalizar((jq ? jq(el).data()?.getValue?.() : null)?.name) === normalizar(servicoFinal));
+       const obterValorServico = () => alvosServico
+         .map(el => jq ? jq(el).data()?.getValue?.() : null)
+         .find(v => v && (v.id || v.name));
+       let vigente = obterValorServico();
+       // Se o Movidesk limpou o serviço durante o carregamento assíncrono, reaplica sem sobrescrever edições manuais.
+       for (let tentativa = 0; tentativa < 2 && !vigente; tentativa++) {
+         await selecionarServico(alvosServico, servicoFinal);
+         await aguardarAjaxEstavel(10, 100);
+         vigente = obterValorServico();
+       }
+       const confirmado = Boolean(vigente && normalizar(vigente.name) === normalizar(servicoFinal));
        campos.servico = confirmado ? "preenchido" : "pendente";
      }
    } catch {}

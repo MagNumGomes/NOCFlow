@@ -2,14 +2,31 @@
 <html lang="pt-BR">
 <head><meta charset="utf-8"><title>NOCFlow</title><link rel="stylesheet" href="popup.css"></head>
 <body>
-  <h1>Assinatura WhatsApp</h1>
-  <label for="nome">Seu nome</label>
-  <input id="nome" maxlength="120" autocomplete="name" placeholder="Nome do operador">
-  <button id="salvar">Salvar nome</button>
-  <p>Escreva sua mensagem no WhatsApp Web e clique abaixo para inserir “Nome - Equipe NOC” no início.</p>
-  <button id="assinar">Assinar mensagem em edição</button>
-  <p>A mensagem permanece em edição para você revisar e enviar.</p>
-  <p id="status" role="status" aria-live="polite"></p>
+  <header class="topo">
+    <h1>Assinatura NOC Dataside</h1>
+    <span id="contexto" class="badge badge-neutro">Verificando guia…</span>
+  </header>
+
+  <section class="bloco">
+    <label for="nome">Seu nome</label>
+    <div class="linha">
+      <input id="nome" maxlength="120" autocomplete="name" placeholder="Ex.: João">
+      <button id="salvar" type="button" class="btn-secundario">Salvar</button>
+    </div>
+  </section>
+
+  <section class="bloco bloco-assinatura">
+    <span class="rotulo-mini">Formato completo da assinatura</span>
+    <div id="previa-assinatura" class="previa-box">NOC Dataside</div>
+    <button id="copiar" type="button" class="btn-secundario">Copiar assinatura</button>
+  </section>
+
+  <section class="bloco">
+    <button id="assinar" type="button" class="btn-principal">Inserir no rascunho do WhatsApp</button>
+    <p class="dica">Escreva sua mensagem no WhatsApp Web primeiro. A extensão apenas insere a assinatura no início, sem enviar.</p>
+  </section>
+
+  <div id="status" class="status" role="status" aria-live="polite"></div>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

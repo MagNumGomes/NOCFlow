@@ -26,7 +26,12 @@ from .historico_atendimento import (
     registrar_evento,
 )
 from .infra.persistencia import escrever_texto
-from .recorrencia import analisar_recorrencia, formatar_recorrencia
+from .recorrencia import (
+    analisar_recorrencia,
+    analisar_semanal,
+    formatar_recorrencia,
+    formatar_semanal,
+)
 from .regras_operacionais import aplicar_regra, carregar_perfis, prazos_atendimento
 from .relatorios import diario_bordo, exportar_csv, indicadores, passagem_turno
 from .ui import central_views
@@ -497,6 +502,19 @@ class CentralOperacional:
         mostrar_texto(area, texto)
         ttk.Button(janela, text="Copiar rascunho", command=lambda: self.executar(lambda: pyperclip.copy(texto))).pack(pady=8)
 
+    def gerar_semanal(self):
+        agora_dt = instante().astimezone()
+        self.inicio.set((agora_dt - timedelta(days=7)).isoformat(timespec="seconds"))
+        self.fim.set(agora_dt.isoformat(timespec="seconds"))
+        relatorio = analisar_semanal(
+            self.app.fila.itens,
+            self.app.fila.operacional.get("historico_semanal"),
+            dias=7,
+            em=agora_dt.isoformat(),
+        )
+        mostrar_texto(self.relatorio, formatar_semanal(relatorio))
+        self.aviso.set(f"Relatório semanal gerado: {len(relatorio['pontos_atencao'])} ponto(s) de atenção.")
+
     def gerar_diario(self):
         mostrar_texto(self.relatorio, diario_bordo(self.app.fila.itens, self.inicio.get(), self.fim.get()))
 
@@ -534,10 +552,17 @@ class CentralOperacional:
     def ia_resumo(self):
         texto = self.relatorio.get("1.0", "end-1c").strip()
         if not texto:
-            raise ValueError("Gere um relatório primeiro, como a recorrência de tickets.")
+            raise ValueError("Gere um relatório primeiro, como o Relatório semanal ou a recorrência de tickets.")
         fontes = [{"id": "relatorio-local", "texto": texto}]
         config = self.app.config
-        self.iniciar_ia(lambda: responder_com_fontes(config, "Resuma ações, pendências e próximos passos. Preserve os valores já calculados e cite as fontes.", fontes), self.mostrar_resposta_ia, "resumir_registros")
+        instrucao = (
+            "Produza um resumo executivo objetivo dos pontos de atenção e recorrências do relatório. "
+            "Agrupe alertas semanticamente parecidos (ex.: interfaces/discos/hosts similares), "
+            "destaque alertas de horário fixo ou flapping e sugira ações práticas de ajuste no Zabbix 5 "
+            "(janela de manutenção, recovery expression/histerese ou revisão de threshold). "
+            "Preserve exatamente os números e cite os trechos literais das fontes."
+        )
+        self.iniciar_ia(lambda: responder_com_fontes(config, instrucao, fontes), self.mostrar_resposta_ia, "resumir_registros")
 
     def receber_turno(self):
         def confirmar(d):

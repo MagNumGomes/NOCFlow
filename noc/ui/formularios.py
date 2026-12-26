@@ -1,15 +1,77 @@
 """Componentes de formulário sem dependências do estado operacional."""
 
+import contextlib
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
 
+def dica(widget: tk.Misc, texto: str) -> None:
+    """Exibe tooltip discreto ao passar o mouse sobre um controle."""
+    estado = {"after": None, "janela": None}
+
+    def esconder(_=None):
+        if estado["after"] is not None:
+            with contextlib.suppress(tk.TclError):
+                widget.after_cancel(estado["after"])
+            estado["after"] = None
+        if estado["janela"] is not None:
+            with contextlib.suppress(tk.TclError):
+                estado["janela"].destroy()
+            estado["janela"] = None
+
+    def exibir():
+        estado["after"] = None
+        if estado["janela"] is not None:
+            return
+        with contextlib.suppress(tk.TclError):
+            if not widget.winfo_viewable():
+                return
+            x = widget.winfo_rootx() + 12
+            y = widget.winfo_rooty() + widget.winfo_height() + 4
+            tip = tk.Toplevel(widget)
+            tip.wm_overrideredirect(True)
+            tip.wm_geometry(f"+{x}+{y}")
+            tk.Label(
+                tip,
+                text=texto,
+                background="#182230",
+                foreground="white",
+                font=("Segoe UI", 9),
+                padx=8,
+                pady=4,
+            ).pack()
+            estado["janela"] = tip
+
+    def agendar(_=None):
+        esconder()
+        with contextlib.suppress(tk.TclError):
+            estado["after"] = widget.after(450, exibir)
+
+    widget.bind("<Enter>", agendar, add="+")
+    widget.bind("<Leave>", esconder, add="+")
+    widget.bind("<ButtonPress>", esconder, add="+")
+    widget.bind("<Destroy>", esconder, add="+")
+
+
 def texto_area(pai, altura=10, editavel=False):
     area = ttk.Frame(pai)
     area.pack(fill="both", expand=True, pady=4)
-    texto = tk.Text(area, wrap="word", height=altura, width=1, font=("Segoe UI", 10),
-                    relief="flat", background="white", foreground="#182230", padx=10, pady=8)
+    texto = tk.Text(
+        area,
+        wrap="word",
+        height=altura,
+        width=1,
+        font=("Segoe UI", 10),
+        relief="flat",
+        highlightthickness=1,
+        highlightbackground="#d0d5dd",
+        highlightcolor="#215dcc",
+        background="white",
+        foreground="#182230",
+        padx=10,
+        pady=8,
+    )
     barra = ttk.Scrollbar(area, command=texto.yview)
     texto.configure(yscrollcommand=barra.set)
     barra.pack(side="right", fill="y")
@@ -51,7 +113,9 @@ def dialogo(pai: tk.Misc, titulo: str, campos: list, confirmar: Callable, ao_sal
         ttk.Label(corpo, text=rotulo, wraplength=180).grid(row=n, column=0, sticky="nw", padx=(0, 8), pady=4)
         if opcoes == "texto":
             entrada = tk.Text(corpo, name=chave, height=5, width=35, wrap="word",
-                              font=("Segoe UI", 10), relief="flat", background="white", padx=8, pady=6)
+                              font=("Segoe UI", 10), relief="flat",
+                              highlightthickness=1, highlightbackground="#d0d5dd", highlightcolor="#215dcc",
+                              background="white", padx=8, pady=6)
             entrada.insert("1.0", valor)
             valores[chave] = entrada
         else:

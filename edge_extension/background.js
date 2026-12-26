@@ -4,6 +4,7 @@ const PONTE = "http://127.0.0.1:18764";
 const ZABBIX = new Set(["https://zabbix.example.com", "https://zabbix-secondary.example.com"]);
 const chave = tabId => `nocflow:${tabId}`;
 const emAndamento = new Set();
+let verificandoStatus = false;
 
 async function consultar(token) {
   const resposta = await fetch(`${PONTE}/api/request/${token}`, {
@@ -19,6 +20,7 @@ async function informar(token, tipo, mensagem = "", extra = {}) {
     body: JSON.stringify({tipo, mensagem, ...extra}), signal: AbortSignal.timeout(5000)
   });
   if (!resposta.ok) throw new Error("Pedido expirado ou dados inválidos. Confira o NOCFlow e conecte novamente.");
+  return resposta.json().catch(() => ({ok: true}));
 }
 
 async function abrir(mensagem, sender) {
@@ -29,7 +31,7 @@ async function abrir(mensagem, sender) {
   if (dados.tipo === "conectar") {
     await chrome.storage.session.set({conexaoNocFlow: {token: mensagem.token, expira: Date.now() + 36000000}});
     await informar(mensagem.token, "ok");
-    await chrome.alarms.create("nocflow-conexao", {periodInMinutes: 1});
+    await chrome.alarms.create("nocflow-conexao", {periodInMinutes: 0.5});
     return {mensagem: "NOCFlow conectado. Use Enviar ao NOCFlow nas páginas do Zabbix. Você pode fechar esta guia."};
   }
   if (dados.tipo === "retomar") {
@@ -187,7 +189,198 @@ chrome.tabs.onRemoved.addListener(async id => {
   if (pedido) await informar(pedido.token, "erro", "Guia fechada. Se o ticket foi salvo, informe seu número manualmente no NOCFlow.").catch(() => {});
 });
 
-// Um sinal por minuto, somente no loopback; não consulta Zabbix ou Movidesk.
+function limparHtmlTexto(trecho) {
+  return String(trecho || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizarTexto(texto) {
+  return String(texto || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+function interpretarValorStatus(valorNorm) {
+  if (["resolved", "resolvido", "ok"].includes(valorNorm)) return "resolved";
+  if (["problem", "problema"].includes(valorNorm)) return "problem";
+  return "";
+}
+
+function extrairEventIdsLinha(trHtml) {
+  const ids = [];
+  for (const m of trHtml.matchAll(/(?:\?|&(?:amp;)?)eventid=(\d+)(?!\d)/gi)) {
+    ids.push(m[1]);
+  }
+  return ids;
+}
+
+function extrairStatusEventoHtml(html, eventid = "") {
+  const bruto = String(html || "");
+  const temSenha = /<input[^>]+type=["']?password["']?/i.test(bruto);
+  const semScripts = bruto
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ");
+  const alvoId = String(eventid || "").trim();
+  const chavesStatus = new Set(["status", "estado"]);
+  const chavesRec = new Set(["recovery time", "hora de recuperacao", "horario de recuperacao", "tempo de recuperacao"]);
+
+  let exatoStatus = "";
+  let exatoRec = "";
+  let detalheStatus = "";
+  let detalheRec = "";
+  let fallbackStatus = "";
+  let fallbackRec = "";
+
+  const tabelas = semScripts.match(/<table\b[\s\S]*?<\/table>/gi) || [semScripts];
+  for (const tabela of tabelas) {
+    const linhas = tabela.match(/<tr\b[\s\S]*?<\/tr>/gi) || [];
+    let idxStatus = -1;
+    let idxRec = -1;
+    let achouLinkEventoNaTabela = false;
+    let primeiroStatusTabela = "";
+    let primeiroRecTabela = "";
+
+    for (const tr of linhas) {
+      const celulas = Array.from(tr.matchAll(/<t([dh])\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)).map(m => ({
+        tag: m[1].toLowerCase(),
+        texto: limparHtmlTexto(m[2])
+      }));
+      if (!celulas.length) continue;
+
+      if (celulas.length === 2) {
+        const chave = normalizarTexto(celulas[0].texto).replace(/:$/, "");
+        const valor = celulas[1].texto;
+        const valorNorm = normalizarTexto(valor);
+        if (chavesStatus.has(chave) && !detalheStatus) {
+          detalheStatus = interpretarValorStatus(valorNorm);
+        } else if (chavesRec.has(chave) && valor && !["-", "—", "n/a"].includes(valorNorm)) {
+          detalheRec = valor;
+        }
+        continue;
+      }
+
+      if (celulas.length >= 3 && idxStatus < 0 && idxRec < 0) {
+        const normas = celulas.map(c => normalizarTexto(c.texto).replace(/:$/, ""));
+        const sIdx = normas.findIndex(n => chavesStatus.has(n));
+        const rIdx = normas.findIndex(n => chavesRec.has(n));
+        if (sIdx >= 0 || rIdx >= 0) {
+          idxStatus = sIdx;
+          idxRec = rIdx;
+          continue;
+        }
+      }
+
+      if (celulas.length >= 3 && (idxStatus >= 0 || idxRec >= 0)) {
+        const stTxt = idxStatus >= 0 && celulas[idxStatus] ? celulas[idxStatus].texto : "";
+        const recTxt = idxRec >= 0 && celulas[idxRec] ? celulas[idxRec].texto : "";
+        const st = interpretarValorStatus(normalizarTexto(stTxt));
+        const recNorm = normalizarTexto(recTxt);
+        const rec = recTxt && !["-", "—", "n/a"].includes(recNorm) ? recTxt : "";
+        const idsLinha = extrairEventIdsLinha(tr);
+        if (idsLinha.length) achouLinkEventoNaTabela = true;
+
+        if (alvoId && idsLinha.includes(alvoId)) {
+          if (st) exatoStatus = st;
+          if (rec) exatoRec = rec;
+        } else if (!primeiroStatusTabela && !primeiroRecTabela && (st || rec)) {
+          primeiroStatusTabela = st;
+          primeiroRecTabela = rec;
+        }
+      }
+    }
+
+    if (!exatoStatus && !exatoRec && !achouLinkEventoNaTabela && !fallbackStatus && (primeiroStatusTabela || primeiroRecTabela)) {
+      fallbackStatus = primeiroStatusTabela;
+      fallbackRec = primeiroRecTabela;
+    }
+  }
+
+  let status = exatoStatus || detalheStatus || fallbackStatus;
+  const resolvidoEm = exatoStatus || exatoRec ? exatoRec : (detalheStatus || detalheRec ? detalheRec : fallbackRec);
+  if (!status && resolvidoEm) status = "resolved";
+  if (!status && (temSenha || /you are not logged in|access denied|acesso negado/i.test(limparHtmlTexto(semScripts)))) {
+    return {status: "sessao_expirada", resolvido_em: ""};
+  }
+  return {status: status || "desconhecido", resolvido_em: resolvidoEm};
+}
+
+function urlEventoZabbixSegura(urlStr) {
+  try {
+    const url = new URL(urlStr);
+    if (url.protocol !== "https:" || !origemValidaZabbix(url.href)) return false;
+    if (!url.pathname.toLowerCase().endsWith("/tr_events.php")) return false;
+    return /^\d+$/.test(url.searchParams.get("eventid") || "");
+  } catch { return false; }
+}
+
+async function verificarStatusLote(token, itens) {
+  if (verificandoStatus || !Array.isArray(itens) || !itens.length) return;
+  verificandoStatus = true;
+  const resultados = [];
+  const lote = itens.slice(0, 10);
+  let errosConsecutivos = 0;
+  try {
+    for (let i = 0; i < lote.length; i++) {
+      const item = lote[i];
+      if (!item?.id) continue;
+      if (!urlEventoZabbixSegura(item.url)) {
+        resultados.push({id: item.id, status: "desconhecido", resolvido_em: "", motivo: "Link do Zabbix fora das origens autorizadas."});
+        continue;
+      }
+      const eventid = String(item.eventid || new URL(item.url).searchParams.get("eventid") || "");
+      try {
+        const resp = await fetch(item.url, {
+          credentials: "include",
+          redirect: "manual",
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000)
+        });
+        // Circuit breaker: qualquer redirect, erro HTTP ou bloqueio interrompe imediatamente a rodada.
+        if (resp.type === "opaqueredirect" || (resp.status >= 300 && resp.status < 400) || resp.status === 401 || resp.status === 403) {
+          resultados.push({id: item.id, status: "sessao_expirada", resolvido_em: "", motivo: "Sessão do Zabbix expirada ou acesso negado."});
+          break;
+        }
+        if (resp.status === 429 || resp.status >= 500 || !resp.ok) {
+          resultados.push({id: item.id, status: "erro", resolvido_em: "", motivo: `Zabbix respondeu HTTP ${resp.status}.`});
+          break;
+        }
+        const html = await resp.text();
+        const extraido = extrairStatusEventoHtml(html, eventid);
+        resultados.push({id: item.id, status: extraido.status, resolvido_em: extraido.resolvido_em, motivo: ""});
+        errosConsecutivos = 0;
+        if (extraido.status === "sessao_expirada") break;
+      } catch (erro) {
+        errosConsecutivos += 1;
+        const ehTimeout = erro?.name === "TimeoutError";
+        const motivo = ehTimeout ? "Tempo limite (15s) ao consultar o Zabbix." : "Falha de conexão ao consultar o Zabbix.";
+        if (ehTimeout && lote.length > 1 && errosConsecutivos < 2) {
+          // Tolera 1 timeout isolado sem pausar a rodada nem desligar o monitoramento automático.
+          resultados.push({id: item.id, status: "desconhecido", resolvido_em: "", motivo});
+        } else {
+          resultados.push({id: item.id, status: "erro", resolvido_em: "", motivo});
+          break;
+        }
+      }
+      // Pausa sequencial entre requisições para evitar sobrecarga/rate-limit no Zabbix.
+      if (i < lote.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+    }
+    if (resultados.length) {
+      await informar(token, "status_zabbix", "", {resultados}).catch(() => {});
+    }
+  } finally {
+    verificandoStatus = false;
+  }
+}
+
+// Um sinal periódico somente no loopback; consulta o Zabbix apenas quando solicitado pelo app.
 chrome.alarms.onAlarm.addListener(async alarme => {
   if (alarme.name !== "nocflow-conexao") return;
   const {conexaoNocFlow: conexao} = await chrome.storage.session.get("conexaoNocFlow");
@@ -196,7 +389,12 @@ chrome.alarms.onAlarm.addListener(async alarme => {
     await chrome.storage.session.remove("conexaoNocFlow");
     return;
   }
-  try { await informar(conexao.token, "sinal"); }
+  try {
+    const resp = await informar(conexao.token, "sinal");
+    if (Array.isArray(resp?.verificar) && resp.verificar.length) {
+      await verificarStatusLote(conexao.token, resp.verificar);
+    }
+  }
   catch {
     await chrome.storage.session.remove("conexaoNocFlow");
     await chrome.alarms.clear(alarme.name);

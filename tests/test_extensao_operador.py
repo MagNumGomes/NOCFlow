@@ -138,12 +138,12 @@ class ExtensaoOperadorTests(unittest.TestCase):
         resultado = self.page.evaluate("() => assinarMensagem('Operador Teste')")
         self.assertNotIn("erro", resultado)
         editor = self.page.locator("footer [contenteditable]")
-        self.assertTrue(editor.inner_text().startswith("Operador Teste - Equipe NOC"))
+        self.assertTrue(editor.inner_text().startswith("Operador Teste - NOC Dataside"))
         self.assertIn("Atualização do atendimento.", editor.inner_text())
         self.assertEqual(editor.locator("b").inner_text(), "equipe")
         self.assertGreater(self.page.evaluate("inputs"), 0)
         self.page.evaluate("() => assinarMensagem('Operador Teste')")
-        self.assertEqual(editor.inner_text().count("Equipe NOC"), 1)
+        self.assertEqual(editor.inner_text().count("NOC Dataside"), 1)
         self.assertIsNone(self.page.evaluate("window.enviado"))
         self.assertEqual(self.page.locator("#busca").inner_text(), "Busca")
         self.assertIn("erro", self.page.evaluate("() => assinarMensagem('Outra pessoa')"))
@@ -232,6 +232,91 @@ class ExtensaoOperadorTests(unittest.TestCase):
         self.assertEqual(self.page.locator("tbody input").evaluate_all("els => els.map(e => e.value)"), ["00:03", ""])
         self.assertEqual(self.page.locator("tbody select").evaluate_all("els => els.map(e => e.value)"), ["Observability", ""])
 
+    def test_servico_e_reaplicado_se_movidesk_limpar_no_carregamento_mas_preserva_edicao_manual(self):
+        self.page.set_content('''<form><input id="TicketSubject"><textarea class="description"></textarea>
+          <input type="radio" name="tipo" id="int" checked><label for="int">Interno</label>
+          <label for="client">Solicitante</label><input id="client" class="clients" type="hidden">
+          <label for="service">Serviço</label><input id="service" class="service" type="hidden">
+          </form>''')
+        self.page.evaluate('''() => {
+          const cliente = document.querySelector('#client');
+          const servico = document.querySelector('#service');
+          let selecionado = null;
+          let atualServico = null;
+          let resetou = false;
+          const select2 = {
+            opts: {ajax: {url: '/Ticket/JsonGetClients', type: 'GET',
+              data: (q, page) => ({q, pageLimit: 50, page}),
+              results: r => ({results: r.results, more: r.more})}},
+            data: item => { if (item === undefined) return selecionado; selecionado = item; return select2; }
+          };
+          const widget = {
+            setValue: valor => {
+              atualServico = valor;
+              window.servicoSelecionado = valor;
+              // Simula o Movidesk limpando o serviço assincronamente logo após a primeira seleção.
+              if (!resetou && valor) {
+                resetou = true;
+                jq.active = 1;
+                setTimeout(() => {
+                  atualServico = null;
+                  window.servicoSelecionado = null;
+                  jq.active = 0;
+                }, 60);
+              }
+            },
+            getValue: () => atualServico,
+            getOptions: () => ({searchUrl: '/Service/JsonSearchServices', type: 'GET', ticketType: '1'}),
+            getItems: () => ({data: []})
+          };
+          cliente.__noc = {select2};
+          Object.assign(servico.__noc = {}, widget);
+          const jq = alvo => ({
+            data(nome, valor) {
+              alvo.__noc = alvo.__noc || {};
+              if (arguments.length > 1) { alvo.__noc[nome] = valor; return this; }
+              if (nome === undefined) return alvo.__noc;
+              return alvo.__noc[nome];
+            },
+            trigger(evento) { alvo.dispatchEvent(new CustomEvent(evento.type, {bubbles: true, detail: evento})); return this; },
+            each() { return this; }
+          });
+          jq.active = 0;
+          jq.ajax = opcoes => {
+            const url = String(opcoes.url);
+            const resposta = url.includes('JsonSearchServices')
+              ? [{Id: 3538, value: JSON.stringify({id: 3538, name: 'Database', path: 'Database', allowSelection: true}),
+                  html: '<div>Database</div>', items: [
+                    {Id: 907198, value: JSON.stringify({id: 907198, name: 'SQL Server', path: 'Database', allowSelection: true}),
+                     html: '<div>SQL Server</div>', items: []}
+                  ]}]
+              : {results: [{id: '24729635', text: 'Empresa', personType: 4, email: ''}], more: false};
+            setTimeout(() => opcoes.success(resposta), 0);
+          };
+          window.jQuery = window.$ = jq;
+        }''')
+        self.page.add_script_tag(content=(self.raiz / "preencher.js").read_text(encoding="utf-8").replace("export async function", "async function", 1))
+        resultado = self.page.evaluate("() => preencherFormulario({assunto:'Teste',html:'<p>Link</p>',solicitante:'596092884',servico:'DBA SQL'})")
+        self.assertTrue(resultado.get("ok"), resultado)
+        self.assertEqual(resultado["campos"]["servico"], "preenchido")
+        self.assertEqual(self.page.evaluate("servicoSelecionado.name"), "SQL Server")
+        # Se o operador alterar manualmente para outro serviço durante o preenchimento, a checagem final preserva a escolha.
+        self.page.evaluate('''() => {
+          const widget = document.querySelector('#service').__noc;
+          const originalSet = widget.setValue;
+          widget.setValue = valor => {
+            originalSet(valor);
+            if (valor && valor.name === 'SQL Server') {
+              setTimeout(() => originalSet({id: 999, name: 'MySQL'}), 10);
+            }
+          };
+          originalSet(null);
+        }''')
+        resultado_manual = self.page.evaluate("() => preencherFormulario({assunto:'Teste',html:'<p>Link</p>',solicitante:'596092884',servico:'DBA SQL'})")
+        self.assertTrue(resultado_manual.get("ok"), resultado_manual)
+        self.assertEqual(self.page.evaluate("servicoSelecionado.name"), "MySQL")
+        self.assertEqual(resultado_manual["campos"]["servico"], "pendente")
+
     def test_print_usa_upload_do_editor_em_vez_de_base64_no_corpo(self):
         self.page.set_content('<input id="TicketSubject"><div class="fr-element" contenteditable="true"></div>')
         self.page.evaluate('''() => {
@@ -279,6 +364,7 @@ class ExtensaoOperadorTests(unittest.TestCase):
         self.page.set_content((self.raiz / "popup.html").read_text(encoding="utf-8"))
         self.page.evaluate('''() => {
           window.armazenado = {nomeOperadorWhatsApp: 'Nome salvo'};
+          Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => { window.copiado = t; }}});
           window.chrome = {storage: {local: {get: async () => armazenado,
             set: async dados => Object.assign(armazenado, dados)}},
             tabs: {query: async () => [{id: 42, url: 'https://web.whatsapp.com/'}]},
@@ -287,7 +373,11 @@ class ExtensaoOperadorTests(unittest.TestCase):
         fonte = (self.raiz / "popup.js").read_text(encoding="utf-8").replace('import {assinarMensagem} from "./whatsapp.js";', 'const assinarMensagem = () => {};')
         self.page.add_script_tag(content=fonte, type="module")
         self.page.wait_for_function("document.querySelector('#nome').value === 'Nome salvo'")
+        self.assertEqual(self.page.locator("#previa-assinatura").inner_text(), "Nome salvo - NOC Dataside")
         self.page.locator("#nome").fill("  Operador   Teste  ")
+        self.assertEqual(self.page.locator("#previa-assinatura").inner_text(), "Operador Teste - NOC Dataside")
+        self.page.locator("#copiar").click()
+        self.page.wait_for_function("window.copiado === 'Operador Teste - NOC Dataside'")
         self.page.locator("#assinar").click()
         self.page.wait_for_function("window.injecao")
         self.assertEqual(self.page.evaluate("armazenado.nomeOperadorWhatsApp"), "Operador Teste")

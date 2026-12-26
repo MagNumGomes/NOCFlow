@@ -21,6 +21,7 @@ from .atendimento import (
     agora,
     etapa_incidente,
     link_ticket,
+    normalizar,
     pendencias_incidente,
     proxima_acao,
     ticket_valido,
@@ -46,12 +47,18 @@ from .infra.logging_local import configurar_logging
 from .infra.persistencia import ExclusividadeDados
 from .movidesk import MovideskWorker
 from .rascunhos import RascunhoWorker
+from .recorrencia import registrar_historico_semanal
 from .regras_operacionais import avaliar_regras
 from .services.evidencias import preparar_miniatura
+from .services.monitoramento_zabbix import (
+    preparar_item_verificacao,
+    selecionar_itens_para_verificar,
+)
 from .services.perfis import ler_perfis
 from .tokens_ia import ConsumoIA
 from .ui.comunicacao_view import montar_comunicacao
-from .ui.evidencias_view import montar_evidencias
+from .ui.formularios import dica
+from .ui.monitoramento_view import montar_monitoramento
 from .ui.painel_fila import PainelFila
 from .ui.recortes_email import (
     CAMPOS_RECORTE,
@@ -102,6 +109,15 @@ class NOCFlow:
         self.erro_perfis = ""
         self.central = None
         self.ultima_agenda = 0
+        self.ultimo_monitoramento = 0
+        self.ultima_solicitacao_monitoramento = 0
+        self.verificando_monitoramento = False
+        self.inicio_verificacao_monitoramento = 0
+        self.timeout_verificacao_monitoramento = 60
+        self.monitoramento_auto = tk.BooleanVar(root, True)
+        self.monitoramento_filtro = tk.StringVar(root, "Todos")
+        self.monitoramento_ordem = ("status", False)
+        self.monitoramento_resumo = tk.StringVar(root, "Conecte o Zabbix para acompanhar status PROBLEM / RESOLVED.")
         self.fila = FilaIncidentes()
         self.cache_extracao = CacheExtracao()
         self.importacoes_pendentes = []
@@ -190,8 +206,11 @@ class NOCFlow:
         estilo.configure("Principal.TButton", background="#215dcc", foreground="white", borderwidth=0)
         estilo.map("Principal.TButton", background=[("disabled", "#dfe5ed"), ("active", "#194ba8")],
                    foreground=[("disabled", "#667085")])
+        estilo.configure("Perigo.TButton", padding=(7, 3), foreground="#b42318")
+        estilo.map("Perigo.TButton", background=[("active", "#fef2f2")],
+                   foreground=[("disabled", "#98a2b3"), ("active", "#912018")])
 
-        topo = ttk.Frame(self.root, padding=(16, 10))
+        topo = ttk.Frame(self.root, padding=(16, 10, 16, 4))
         topo.pack(fill="x")
         ttk.Label(topo, text="NOCFlow", style="Titulo.TLabel").pack(side="left")
         self.seletor_fila = ttk.Combobox(topo, state="readonly", width=34)
@@ -199,10 +218,13 @@ class NOCFlow:
         self.seletor_fila.bind("<<ComboboxSelected>>", self.selecionar_incidente)
         self.btn_fila = ttk.Button(topo, text="Fila", command=self.alternar_fila)
         self.btn_fila.pack(side="left", padx=(0, 6))
+        dica(self.btn_fila, "Abrir ou recolher o painel completo da fila de incidentes")
         self.btn_novo = ttk.Button(topo, text="+ Novo", width=8, command=self.novo_incidente)
         self.btn_novo.pack(side="left", padx=(0, 6))
+        dica(self.btn_novo, "Novo incidente em branco (Ctrl+N)")
         self.btn_mais = ttk.Menubutton(topo, text="⋯", width=3)
         self.btn_mais.pack(side="left")
+        dica(self.btn_mais, "Mais ações: prints, IA, extensão, configurações e fila")
         self.menu_mais = tk.Menu(self.btn_mais, tearoff=False)
         self.btn_mais.configure(menu=self.menu_mais)
         self.acoes_menu = {}
@@ -232,38 +254,42 @@ class NOCFlow:
                 self.menu_mais.add_command(label=rotulo, command=comando)
                 self.acoes_menu[chave] = self.menu_mais.index("end")
 
-        conexao = ttk.Frame(self.root, padding=(16, 0, 16, 6))
+        conexao = ttk.Frame(self.root, padding=(16, 0, 16, 8))
         conexao.pack(fill="x")
         self.label_conexao = ttk.Label(conexao, textvariable=self.conexao_resumo, style="Discreto.TLabel")
         self.label_conexao.pack(side="left")
         self.btn_conectar = ttk.Button(conexao, text="Conectar", style="Compacto.TButton", command=self.conectar_zabbix)
         self.btn_conectar.pack(side="left", padx=(8, 0))
-        self.btn_operacao = ttk.Button(conexao, text="Central operacional", style="Compacto.TButton", command=self.abrir_central)
+        self.btn_operacao = ttk.Button(conexao, text="Central", style="Compacto.TButton", command=self.abrir_central)
         self.btn_operacao.pack(side="right")
+        dica(self.btn_operacao, "Central operacional: acompanhamento, pendências, agenda, base e relatórios")
+        self.btn_relatorio_semanal = ttk.Button(conexao, text="Relatório semanal", style="Compacto.TButton", command=self.abrir_relatorio_semanal)
+        self.btn_relatorio_semanal.pack(side="right", padx=(0, 6))
+        dica(self.btn_relatorio_semanal, "Gerar relatório semanal dos últimos 7 dias com pontos de atenção")
         self.btn_recebidos = ttk.Button(conexao, style="Compacto.TButton", command=self.ver_recebidos)
-        self.painel_fila = PainelFila(self.root, self.selecionar_da_lista, self.proximo_pendente, self.arquivar_incidente)
+        self.painel_fila = PainelFila(
+            self.root,
+            self.selecionar_da_lista,
+            self.arquivar_incidente,
+            self.remover_incidente,
+            self.limpar_fila,
+        )
 
-        rodape = ttk.Frame(self.root, padding=(16, 6))
+        rodape = ttk.Frame(self.root, padding=(16, 2, 16, 8))
         rodape.pack(side="bottom", fill="x")
-        self.status_label = ttk.Label(rodape, textvariable=self.status, wraplength=640, style="Discreto.TLabel")
-        self.status_label.pack(fill="x", anchor="w")
         self.progresso = ttk.Progressbar(rodape, mode="indeterminate")
         linha_status = ttk.Frame(rodape)
         linha_status.pack(fill="x")
-        ttk.Label(linha_status, textvariable=self.status_rascunho, style="Discreto.TLabel").pack(side="left")
-        ttk.Label(linha_status, textvariable=self.tempo, style="Discreto.TLabel").pack(side="right")
-        self.btn_detalhes = ttk.Button(rodape, text="Detalhes", command=self.detalhes_erro)
-        rodape.bind("<Configure>", lambda e: self.status_label.configure(wraplength=max(200, e.width - 32)))
+        self.status_label = ttk.Label(linha_status, textvariable=self.status, wraplength=600, style="Discreto.TLabel")
+        self.status_label.pack(side="left", fill="x", expand=True)
+        ttk.Label(linha_status, textvariable=self.status_rascunho, style="Discreto.TLabel").pack(side="right", padx=(8, 0))
+        ttk.Label(linha_status, textvariable=self.tempo, style="Discreto.TLabel").pack(side="right", padx=(8, 0))
+        self.btn_detalhes = ttk.Button(rodape, text="Detalhes", style="Compacto.TButton", command=self.detalhes_erro)
+        rodape.bind("<Configure>", lambda e: self.status_label.configure(wraplength=max(200, e.width - 140)))
 
-        acoes = ttk.Frame(self.root, padding=(16, 8))
+        acoes = ttk.Frame(self.root, padding=(16, 8, 16, 4))
         acoes.pack(side="bottom", fill="x")
-        orientacao = ttk.Frame(acoes)
-        orientacao.pack(fill="x", pady=(0, 5))
-        self.etapa_label = ttk.Label(orientacao, textvariable=self.proxima_acao, wraplength=650, style="Discreto.TLabel")
-        self.etapa_label.pack(side="left", fill="x", expand=True)
-        self.btn_atendimento = ttk.Button(orientacao, text="Detalhes", style="Compacto.TButton", command=self.detalhes_atendimento)
-        self.btn_atendimento.pack(side="right", padx=(8, 0))
-        acoes.bind("<Configure>", lambda e: self.etapa_label.configure(wraplength=max(250, e.width - 150)))
+        ttk.Separator(self.root, orient="horizontal").pack(side="bottom", fill="x", padx=16, pady=(4, 0))
         linha_acoes = ttk.Frame(acoes)
         linha_acoes.pack(fill="x")
         ticket_area = ttk.Frame(linha_acoes)
@@ -271,26 +297,24 @@ class NOCFlow:
         ttk.Label(ticket_area, text="Ticket", style="Discreto.TLabel").pack(side="left", padx=(0, 6))
         ticket_linha = ttk.Frame(ticket_area)
         ticket_linha.pack(side="left", fill="x", expand=True)
-        self.entradas["ticket"] = ttk.Entry(ticket_linha, textvariable=self.vars["ticket"], width=18)
+        self.entradas["ticket"] = ttk.Entry(ticket_linha, textvariable=self.vars["ticket"], width=16)
         self.entradas["ticket"].pack(side="left")
         self.entradas["ticket"].bind("<FocusIn>", lambda _: self.mostrar_campo(self.entradas["ticket"]))
         self.erro_ticket = ttk.Label(ticket_linha, textvariable=self.erros["ticket"], style="Erro.TLabel")
         self.erro_ticket.pack(side="left", padx=(8, 0))
         self.btn_movidesk = ttk.Button(linha_acoes, text="Criar ticket", style="Principal.TButton",
                                         command=self.preencher_movidesk)
-        self.btn_comunicado = ttk.Button(linha_acoes, text="Copiar mensagem", style="Principal.TButton",
+        self.btn_comunicado = ttk.Button(linha_acoes, text="Copiar WhatsApp", style="Principal.TButton",
                                           command=lambda: self.copiar_comunicado(self.canal.get()))
-        self.btn_proximo = ttk.Button(linha_acoes, text="Próximo", command=self.proximo_pendente)
-        self.btn_proximo.pack(side="right", padx=(6, 0))
 
         self.paginas = ttk.Notebook(self.root)
         self.paginas.pack(fill="both", expand=True, padx=16)
         self.pagina_incidente = ttk.Frame(self.paginas)
         self.pagina_comunicar = ttk.Frame(self.paginas, padding=(12, 8))
-        self.pagina_evidencias = ttk.Frame(self.paginas, padding=(12, 12))
+        self.pagina_monitoramento = ttk.Frame(self.paginas, padding=(12, 10))
         self.paginas.add(self.pagina_incidente, text="Incidente")
         self.paginas.add(self.pagina_comunicar, text="Comunicar")
-        self.paginas.add(self.pagina_evidencias, text="Evidências")
+        self.paginas.add(self.pagina_monitoramento, text="Monitoramento")
         self.paginas.bind("<<NotebookTabChanged>>", self.mudar_pagina)
 
         area = ttk.Frame(self.pagina_incidente)
@@ -306,15 +330,15 @@ class NOCFlow:
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(janela, width=e.width))
 
         entrada = ttk.Frame(self.conteudo)
-        entrada.pack(fill="x", pady=(0, 12))
+        entrada.pack(fill="x", pady=(0, 10))
         self.btn_importar = ttk.Button(entrada, text="Importar dados", command=self.importar_clipboard)
         self.btn_importar.pack(side="left", padx=(0, 8))
+        dica(self.btn_importar, "Importar JSON copiado do Zabbix (Ctrl+I)")
         self.btn_ler_print = ttk.Button(entrada, text="Ler print", command=self.ler_print)
         self.btn_ler_print.pack(side="left")
         if self.config.ia_automatica:
             self.btn_ler_print.configure(text="Ler print + IA")
-        ttk.Label(entrada, text="Do Zabbix (Ctrl+I) ou print (Win+Shift+S).",
-                  style="Discreto.TLabel").pack(side="left", padx=(12, 0))
+        dica(self.btn_ler_print, "Ler imagem da área de transferência (Win+Shift+S / Ctrl+Shift+V)")
 
         campos = ttk.Frame(self.conteudo)
         campos.pack(fill="x")
@@ -332,11 +356,10 @@ class NOCFlow:
         evidencia = ttk.Frame(self.conteudo, padding=(4, 6))
         evidencia.pack(fill="x")
         ttk.Label(evidencia, textvariable=self.evidencia_resumo, style="Discreto.TLabel").pack(side="left")
-        ttk.Button(evidencia, text="Ver evidências", command=self.mostrar_evidencias).pack(side="right")
+        ttk.Button(evidencia, text="Comunicar & Print →", style="Compacto.TButton", command=self.mostrar_evidencias).pack(side="right")
 
         montar_comunicacao(self)
-
-        montar_evidencias(self)
+        montar_monitoramento(self)
         self.btns_copiar = (self.btn_comunicado, self.btn_assunto)
         self.atualizar_nome_operador()
         self.mudar_canal()
@@ -353,7 +376,8 @@ class NOCFlow:
         ttk.Label(frame, text=rotulo, style="Discreto.TLabel").pack(anchor="w")
         if campo == "situacao":
             entrada = tk.Text(frame, height=3, wrap="word", font=("Segoe UI", 10), width=1, undo=True,
-                              relief="flat", padx=8, pady=8, background="white")
+                              relief="flat", highlightthickness=1, highlightbackground="#d0d5dd",
+                              highlightcolor="#215dcc", padx=8, pady=8, background="white")
             entrada.bind("<<Modified>>", self.situacao_alterada)
         elif campo == "severidade":
             entrada = ttk.Combobox(frame, textvariable=self.vars[campo], values=(
@@ -420,13 +444,8 @@ class NOCFlow:
         for frame in self.campos_canal.values():
             frame.pack_forget()
         self.campos_canal[self.canal.get()].pack(fill="x")
-        self.btn_comunicado.configure(
-            text="Copiar e-mail" if self.canal.get() == "E-mail" else "Copiar mensagem")
-        if hasattr(self, "controles_evidencia_email"):
-            if self.canal.get() == "E-mail":
-                self.controles_evidencia_email.pack(side="right", padx=(6, 0))
-            else:
-                self.controles_evidencia_email.pack_forget()
+        rotulos_copia = {"WhatsApp": "Copiar WhatsApp", "Teams": "Copiar Teams", "E-mail": "Copiar e-mail"}
+        self.btn_comunicado.configure(text=rotulos_copia.get(self.canal.get(), "Copiar mensagem"))
         self.mostrar_opcoes_modelo()
         self.atualizar_previews()
 
@@ -450,7 +469,7 @@ class NOCFlow:
 
     def mostrar_evidencias(self):
         self.recolher_fila()
-        self.paginas.select(self.pagina_evidencias)
+        self.paginas.select(self.pagina_comunicar)
 
     def ampliar_previa(self):
         janela = tk.Toplevel(self.root)
@@ -504,7 +523,7 @@ class NOCFlow:
     def atualizar_nome_operador(self):
         self.nome_compacto.pack_forget()
         self.linha_nome.pack_forget()
-        self.nome_resumo.set(f"{self.config.nome_operador} - Equipe NOC" if self.config.nome_operador else "Equipe NOC · Nome não informado")
+        self.nome_resumo.set(f"{self.config.nome_operador} - NOC Dataside" if self.config.nome_operador else "NOC Dataside · Nome não informado")
         (self.linha_nome if self.nome_em_edicao else self.nome_compacto).pack(fill="x")
 
     def editar_nome_operador(self):
@@ -549,6 +568,7 @@ class NOCFlow:
             self.seletor_fila.current(indice)
         self.btn_fila.configure(text="Voltar" if self.painel_fila.winfo_manager() else f"Fila ({len(self.fila.itens)})")
         self.painel_fila.atualizar(self.fila.itens, self.fila.ativo)
+        self.atualizar_monitoramento()
         self.atualizar_fluxo()
 
     def ativar_incidente(self, identificador, revisar=True):
@@ -651,6 +671,7 @@ class NOCFlow:
         self.guardar_incidente()
         atual = self.fila.obter()
         if atual in self.fila.itens:
+            registrar_historico_semanal(self.fila.operacional, [atual])
             self.removidos.append((self.fila.itens.index(atual), atual))
             self.removidos = self.removidos[-20:]
             self.fila.itens.remove(atual)
@@ -659,6 +680,41 @@ class NOCFlow:
         self.anterior = None
         self.ativar_incidente(self.fila.itens[0]["id"])
         self.informar("Incidente removido. Use ⋯ > Desfazer remoção para recuperá-lo.")
+
+    def limpar_fila(self):
+        if self.operacao or self.carregando or self.fechando:
+            return
+        self.guardar_incidente()
+        preenchidos = [i for i in self.fila.itens if any(i["dados"].values()) or i["imagem"] is not None]
+        if not preenchidos:
+            self.informar("A fila já está vazia.")
+            return
+        aguardando = sum(i["meta"].get("pedido", {}).get("estado") in ("abrindo", "aguardando") for i in preenchidos)
+        aviso_extra = (
+            f"\n\nAtenção: {aguardando} item(ns) ainda aguarda(m) retorno de ticket do Movidesk."
+            if aguardando else ""
+        )
+        confirmado = messagebox.askyesno(
+            "Limpar fila",
+            f"Remover todos os {len(preenchidos)} incidente(s) da fila?\n"
+            "Os metadados serão preservados no histórico do Relatório semanal (30 dias)."
+            + aviso_extra,
+            parent=self.root,
+        )
+        if not confirmado:
+            return
+        registrar_historico_semanal(self.fila.operacional, preenchidos)
+        for indice, item in enumerate(preenchidos):
+            self.removidos.append((indice, item))
+        self.removidos = self.removidos[-20:]
+        self.fila.itens.clear()
+        self.fila.novo()
+        self.recebidos.clear()
+        self.atualizar_recebidos()
+        self.anterior = None
+        self.ativar_incidente(self.fila.itens[0]["id"], revisar=False)
+        self.salvar_rascunho()
+        self.informar(f"{len(preenchidos)} incidente(s) removidos da fila. Dados preservados no Relatório semanal.")
 
     def desfazer_remocao(self):
         if not self.removidos or self.operacao or self.carregando or self.fechando:
@@ -876,11 +932,11 @@ class NOCFlow:
         bloqueado = self.carregando or self.fechando
         ocupado = bloqueado or self.operacao is not None
         for botao in (self.btn_novo, self.btn_importar, self.btn_ler_print, self.btn_movidesk,
-                      self.btn_comunicado, self.btn_conectar, self.btn_proximo, self.btn_recebidos,
-                      self.btn_adicionar_print, self.btn_operacao):
+                      self.btn_comunicado, self.btn_conectar, self.btn_recebidos,
+                      self.btn_adicionar_print, self.btn_operacao, self.btn_relatorio_semanal):
             with contextlib.suppress(tk.TclError):
                 botao.configure(state="disabled" if ocupado else "normal")
-        for combo in (self.seletor_fila, self.seletor_canal, self.seletor_modelo):
+        for combo in (self.seletor_fila, self.seletor_modelo):
             with contextlib.suppress(tk.TclError):
                 combo.configure(state="disabled" if ocupado else "readonly")
         if hasattr(self, "botoes_canal"):
@@ -893,9 +949,6 @@ class NOCFlow:
         self.btn_ampliar.configure(state="disabled" if self.fechando or self.imagem is None else "normal")
         self.seletor_evidencia.configure(state="disabled" if ocupado or self.imagem is None else "readonly")
         self.btn_recortar_email.configure(state="disabled" if ocupado or self.imagem is None else "normal")
-        if hasattr(self, "seletor_evidencia_comunicar"):
-            self.seletor_evidencia_comunicar.configure(state="disabled" if ocupado or self.imagem is None else "readonly")
-            self.btn_recortar_comunicar.configure(state="disabled" if ocupado or self.imagem is None else "normal")
         self.btn_imagem_email.configure(
             state="normal" if not ocupado and self.imagem is not None
             and all(c in self.recortes_email for c in CAMPOS_RECORTE) else "disabled")
@@ -913,7 +966,7 @@ class NOCFlow:
         self.atualizar_fluxo()
 
     def atualizar_fluxo(self):
-        if not hasattr(self, "btn_atendimento"):
+        if not hasattr(self, "btn_movidesk"):
             return
         item = self.fila.obter()
         if item is None:
@@ -936,8 +989,11 @@ class NOCFlow:
         bloqueado = self.carregando or self.fechando or self.operacao is not None
         self.btn_movidesk.configure(state="disabled" if bloqueado or (item["meta"].get("arquivado") and not ticket) else "normal")
         quantidade = len(pendencias_incidente(atual))
-        self.btn_atendimento.configure(text=f"Pendências ({quantidade})" if quantidade else "Atendimento",
-                                       state="disabled" if self.carregando or self.fechando else "normal")
+        with contextlib.suppress(tk.TclError, KeyError, AttributeError):
+            self.menu_mais.entryconfig(
+                self.acoes_menu["atendimento"],
+                label=f"Atendimento · Pendências ({quantidade})" if quantidade else "Detalhes e atualizações do atendimento",
+            )
 
     def detalhes_atendimento(self):
         if self.carregando or self.fechando:
@@ -1044,7 +1100,7 @@ class NOCFlow:
         self.operacao = (self.sequencia, tipo)
         self.inicio_operacao = time.monotonic()
         self.informar(mensagem)
-        self.progresso.pack(after=self.status_label, fill="x", pady=4)
+        self.progresso.pack(fill="x", pady=(0, 3))
         self.progresso.start(12)
         self.atualizar_controles()
         return self.sequencia
@@ -1098,7 +1154,7 @@ class NOCFlow:
         self.imagem_after = None
         if self.imagem is None or not self.preview_imagem.winfo_viewable():
             return
-        tamanho = (max(1, min(500, self.preview_imagem.winfo_width())), max(1, min(240, self.preview_imagem.winfo_height())))
+        tamanho = (max(1, min(320, self.preview_imagem.winfo_width())), max(1, min(190, self.preview_imagem.winfo_height())))
         chave = (id(self.imagem), *tamanho)
         if chave != self.miniatura_chave:
             imagem = self.imagem
@@ -1589,6 +1645,13 @@ class NOCFlow:
                 elif tipo == "integracao_aviso" and not self.fechando:
                     if identificador in (None, self.fila.ativo):
                         self.informar(resultado)
+                elif tipo == "status_zabbix_aviso" and not self.fechando:
+                    self.verificando_monitoramento = False
+                    self.atualizar_botoes_monitoramento()
+                    self.monitoramento_resumo.set(resultado)
+                    self.informar(resultado)
+                elif tipo == "status_zabbix" and not self.fechando:
+                    self.aplicar_status_zabbix(resultado)
                 elif not self.fechando and self.operacao and identificador == self.operacao[0]:
                     if tipo == "ia_consumo":
                         self.consumo_ia.registrar(resultado)
@@ -1691,6 +1754,17 @@ class NOCFlow:
         if not self.carregando and not self.fechando and time.monotonic() - self.ultima_agenda > 5:
             self.ultima_agenda = time.monotonic()
             self.atualizar_agenda_resumo()
+        if (self.verificando_monitoramento and not self.fechando
+                and time.monotonic() - self.inicio_verificacao_monitoramento >= self.timeout_verificacao_monitoramento):
+            self.verificando_monitoramento = False
+            self.atualizar_botoes_monitoramento()
+            self.monitoramento_resumo.set(
+                "Sem resposta da extensão do Edge. Recarregue a extensão em edge://extensions e reconecte o Zabbix."
+            )
+        if (not self.carregando and not self.fechando and self.monitoramento_auto.get()
+                and self.estado_conexao == "conectado" and not self.verificando_monitoramento
+                and time.monotonic() - self.ultimo_monitoramento >= 300):
+            self.verificar_status_zabbix(manual=False)
         if self.fechando and not self.movidesk.is_alive() and not self.rascunho.is_alive():
             self.progresso.stop()
             self.painel_fila.encerrar()
@@ -1765,13 +1839,237 @@ class NOCFlow:
             from .central_operacional import CentralOperacional
             self.central = CentralOperacional(self)
 
+    def abrir_relatorio_semanal(self):
+        self.abrir_central()
+        if self.central and not self.central.fechada:
+            self.central.abas.select(self.central.relatorios)
+            self.central.executar(self.central.gerar_semanal)
+
+    def atualizar_monitoramento(self):
+        if not hasattr(self, "lista_monitoramento"):
+            return
+        selecionado = self.lista_monitoramento.selection()
+        self.lista_monitoramento.delete(*self.lista_monitoramento.get_children())
+        ativos = [i for i in self.fila.itens if not i["meta"].get("arquivado") and any(i["dados"].values())]
+        qtd_resolvidos = sum(i["meta"].get("status_zabbix", {}).get("estado") == "resolved" for i in ativos)
+        with contextlib.suppress(tk.TclError):
+            self.paginas.tab(
+                self.pagina_monitoramento,
+                text=f"Monitoramento ({qtd_resolvidos} ✓)" if qtd_resolvidos else "Monitoramento",
+            )
+        rotulos = {
+            "problem": "🔴 PROBLEM",
+            "resolved": "🟢 RESOLVED",
+            "sessao_expirada": "⚠ Sessão expirada",
+            "erro": "⚠ Indisponível",
+            "desconhecido": "⚪ Não verificado",
+        }
+        filtro = self.monitoramento_filtro.get() if hasattr(self, "monitoramento_filtro") else "Todos"
+        linhas = []
+        for item in ativos:
+            d, meta = item["dados"], item["meta"]
+            st = meta.get("status_zabbix", {})
+            estado = st.get("estado", "desconhecido")
+            if filtro == "RESOLVED" and estado != "resolved":
+                continue
+            if filtro == "PROBLEM" and estado != "problem":
+                continue
+            if filtro == "Não verificados" and estado in ("problem", "resolved"):
+                continue
+            tag = estado if estado in ("problem", "resolved", "erro") else ("erro" if estado == "sessao_expirada" else "pendente")
+            valores = (
+                rotulos.get(estado, "⚪ Não verificado"),
+                d.get("servidor") or "—",
+                d.get("alerta") or "—",
+                d.get("ticket") or "—",
+                d.get("horario") or "—",
+                st.get("resolvido_em") or "—",
+            )
+            linhas.append((item["id"], estado, valores, tag))
+        coluna_ordem, reverso = self.monitoramento_ordem
+        peso_estado = {"resolved": 0, "problem": 1, "sessao_expirada": 2, "erro": 3, "desconhecido": 4}
+        colunas = ("status", "servidor", "alerta", "ticket", "horario", "resolvido")
+        idx = colunas.index(coluna_ordem) if coluna_ordem in colunas else 0
+        linhas.sort(
+            key=lambda x: peso_estado.get(x[1], 9) if coluna_ordem == "status" else normalizar(x[2][idx]),
+            reverse=reverso,
+        )
+        ids_inseridos = set()
+        for iid, _, valores, tag in linhas:
+            self.lista_monitoramento.insert("", "end", iid=iid, values=valores, tags=(tag,))
+            ids_inseridos.add(iid)
+        if selecionado and selecionado[0] in ids_inseridos:
+            self.lista_monitoramento.selection_set(selecionado[0])
+        self.atualizar_botoes_monitoramento()
+
+    def ordenar_monitoramento(self, coluna):
+        atual, reverso = self.monitoramento_ordem
+        self.monitoramento_ordem = (coluna, not reverso) if atual == coluna else (coluna, False)
+        self.atualizar_monitoramento()
+
+    def atualizar_botoes_monitoramento(self):
+        if not hasattr(self, "btn_verificar_status"):
+            return
+        item = self._selecionado_monitoramento()
+        tem_sel = item is not None
+        tem_link = bool(tem_sel and preparar_item_verificacao(item) is not None)
+        with contextlib.suppress(tk.TclError):
+            if self.verificando_monitoramento:
+                self.btn_verificar_status.configure(text="Verificando…", state="disabled")
+                if hasattr(self, "btn_verificar_um"):
+                    self.btn_verificar_um.configure(state="disabled")
+            else:
+                self.btn_verificar_status.configure(
+                    text="Verificar fila",
+                    state="disabled" if self.carregando or self.fechando else "normal",
+                )
+                if hasattr(self, "btn_verificar_um"):
+                    self.btn_verificar_um.configure(
+                        state="normal" if tem_link and not (self.carregando or self.fechando) else "disabled"
+                    )
+            self.btn_monitor_normalizacao.configure(state="normal" if tem_sel else "disabled")
+            self.btn_monitor_incidente.configure(state="normal" if tem_sel else "disabled")
+            self.btn_monitor_zabbix.configure(state="normal" if tem_link else "disabled")
+
+    def verificar_selecionado_zabbix(self):
+        if self.carregando or self.fechando or self.verificando_monitoramento:
+            return
+        item = self._selecionado_monitoramento()
+        alvo = preparar_item_verificacao(item)
+        if not alvo:
+            self.monitoramento_resumo.set("Selecione um alerta com link válido do Zabbix para verificar.")
+            return
+        if self.estado_conexao != "conectado":
+            self.monitoramento_resumo.set("Conecte o Zabbix no topo do aplicativo antes de verificar.")
+            return
+        self.guardar_incidente()
+        agora_m = time.monotonic()
+        self.verificando_monitoramento = True
+        self.inicio_verificacao_monitoramento = agora_m
+        self.timeout_verificacao_monitoramento = 50
+        self.atualizar_botoes_monitoramento()
+        servidor = item["dados"].get("servidor") or "alerta selecionado"
+        self.monitoramento_resumo.set(f"Verificando 1 alerta ({servidor}) pela extensão (em até 30s)…")
+        self.movidesk.comandos.put((None, {"_verificar_status": True, "itens": [alvo]}))
+
+    def verificar_status_zabbix(self, manual=True):
+        if self.carregando or self.fechando:
+            return
+        agora_m = time.monotonic()
+        if manual and agora_m - self.ultima_solicitacao_monitoramento < 15:
+            restante = max(1, int(15 - (agora_m - self.ultima_solicitacao_monitoramento)))
+            self.monitoramento_resumo.set(f"Aguarde {restante}s antes de consultar a fila novamente.")
+            return
+        if self.estado_conexao != "conectado":
+            if manual:
+                self.monitoramento_resumo.set("Conecte o Zabbix no topo do aplicativo antes de verificar.")
+                self.informar("Conecte o Zabbix primeiro para verificar o status.")
+            return
+        self.guardar_incidente()
+        alvo = selecionar_itens_para_verificar(self.fila.itens)
+        if not alvo:
+            self.ultimo_monitoramento = agora_m
+            if manual:
+                self.monitoramento_resumo.set("Nenhum alerta ativo pendente com link do Zabbix para verificar.")
+            return
+        self.ultima_solicitacao_monitoramento = agora_m
+        self.ultimo_monitoramento = agora_m
+        self.verificando_monitoramento = True
+        self.inicio_verificacao_monitoramento = agora_m
+        self.timeout_verificacao_monitoramento = 50 + len(alvo) * 16
+        self.atualizar_botoes_monitoramento()
+        self.monitoramento_resumo.set(
+            f"Verificando {len(alvo)} alerta(s) da fila em segundo plano (em até 30s)…"
+        )
+        self.movidesk.comandos.put((None, {"_verificar_status": True, "itens": alvo}))
+
+    def aplicar_status_zabbix(self, resultados):
+        self.verificando_monitoramento = False
+        self.ultimo_monitoramento = time.monotonic()
+        agora_txt = time.strftime("%H:%M:%S")
+        resolvidos_agora = 0
+        desconhecidos = 0
+        pausado_motivo = ""
+        for r in resultados:
+            estado = r.get("status", "desconhecido")
+            if estado in ("sessao_expirada", "erro"):
+                pausado_motivo = r.get("motivo") or "Sessão do Zabbix expirada ou indisponível."
+            elif estado == "desconhecido":
+                desconhecidos += 1
+            item = self.fila.obter(r.get("id"))
+            if item is None:
+                continue
+            anterior = item["meta"].get("status_zabbix", {}).get("estado")
+            if estado in ("problem", "resolved"):
+                item["meta"]["status_zabbix"] = {
+                    "estado": estado,
+                    "resolvido_em": r.get("resolvido_em", ""),
+                    "verificado_em": agora(),
+                }
+                if estado == "resolved" and anterior != "resolved":
+                    resolvidos_agora += 1
+                    registrar_evento(
+                        item,
+                        "Normalização observada",
+                        f"Status RESOLVED detectado no Zabbix{(' às ' + r['resolvido_em']) if r.get('resolvido_em') else ''}.",
+                        fonte="zabbix",
+                    )
+        if pausado_motivo:
+            self.monitoramento_auto.set(False)
+            self.monitoramento_resumo.set(f"Verificação pausada ({agora_txt}): {pausado_motivo}")
+            self.informar(f"Monitoramento pausado: {pausado_motivo}")
+        else:
+            ativos = [i for i in self.fila.itens if not i["meta"].get("arquivado") and any(i["dados"].values())]
+            qtd_prob = sum(i["meta"].get("status_zabbix", {}).get("estado") == "problem" for i in ativos)
+            qtd_res = sum(i["meta"].get("status_zabbix", {}).get("estado") == "resolved" for i in ativos)
+            extra_desc = f" · {desconhecidos} não identificado(s)" if desconhecidos else ""
+            self.monitoramento_resumo.set(
+                f"Última verificação: {agora_txt} · {qtd_prob} PROBLEM · {qtd_res} RESOLVED{extra_desc}"
+            )
+            if resolvidos_agora:
+                self.informar(f"{resolvidos_agora} alerta(s) mudaram para RESOLVED no Zabbix.")
+        self.atualizar_monitoramento()
+        self.revisao += 1
+        self.salvar_rascunho()
+
+    def _selecionado_monitoramento(self):
+        if not hasattr(self, "lista_monitoramento"):
+            return None
+        sel = self.lista_monitoramento.selection()
+        return self.fila.obter(sel[0]) if sel else None
+
+    def abrir_incidente_monitoramento(self):
+        item = self._selecionado_monitoramento()
+        if item:
+            self.selecionar_da_lista(item["id"])
+            self.paginas.select(self.pagina_incidente)
+
+    def abrir_zabbix_monitoramento(self):
+        item = self._selecionado_monitoramento()
+        if item and item["dados"].get("link_zabbix"):
+            self.selecionar_da_lista(item["id"])
+            self.abrir_link_zabbix()
+
+    def comunicar_normalizacao_monitoramento(self):
+        item = self._selecionado_monitoramento()
+        if not item:
+            self.informar("Selecione um alerta na lista de Monitoramento.")
+            return
+        self.selecionar_da_lista(item["id"])
+        self.modelo_comunicado.set("Normalização")
+        if not self.texto_atualizacao.get().strip():
+            res_em = item["meta"].get("status_zabbix", {}).get("resolvido_em", "")
+            self.texto_atualizacao.set(f"Alerta normalizado no Zabbix às {res_em}." if res_em else "Alerta normalizado no Zabbix.")
+        self.mudar_modelo()
+        self.paginas.select(self.pagina_comunicar)
+
     def atualizar_agenda_resumo(self):
         momento = instante()
         vencidos = sum(r.get("ativa", True) and instante(r["proxima"]) <= momento for r in self.fila.operacional.get("rotinas", []))
         vencidos += sum(bool(i["meta"].get("acompanhamento", {}).get("proxima"))
                         and not i["meta"].get("arquivado")
                         and instante(i["meta"]["acompanhamento"]["proxima"]["prazo"]) <= momento for i in self.fila.itens)
-        self.btn_operacao.configure(text=f"Central · {vencidos} vencida(s)" if vencidos else "Central operacional")
+        self.btn_operacao.configure(text=f"Central · {vencidos}" if vencidos else "Central")
 
 
 def main():

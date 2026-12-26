@@ -61,7 +61,7 @@ noc/
   agenda_operacional.py      Rotinas recorrentes e cálculo de janelas/fusos IANA
   base_conhecimento.py       Busca local em procedimentos Markdown validados
   assistente_ia.py           Organização de relatos e respostas com citação estrita de fontes
-  recorrencia.py             Auditoria determinística de recorrência de tickets/alertas
+  recorrencia.py             Auditoria determinística de recorrência e relatório semanal (7 dias) com Pontos de Atenção
   relatorios.py              Diário de bordo, passagem de turno, indicadores e CSV
   exportacao_pdf.py          Geração local de PDFs paginados com ReportLab
   configuracao.py            Leitura do .env, migração de chaves e validação HTTPS
@@ -69,8 +69,8 @@ noc/
   versao.py                  Leitura da versão única (VERSION)
   domain/                    Contratos e reconciliação de dados de atendimento
   infra/                     DPAPI (protecao.py), clipboard nativo (clipboard_windows.py), WinRT OCR (ocr_windows.py), escrita atômica, validação de imagens e logs JSONL
-  services/                  Cadastro de destinatários, processamento de evidências e cache de perfis
-  ui/                        Views e componentes Tkinter (comunicacao_view, destinatarios_view, evidencias_view, painel_fila, recortes_email, central_views, formularios, imagem_canvas, tarefas)
+  services/                  Cadastro de destinatários, processamento de evidências, monitoramento Zabbix (monitoramento_zabbix.py) e cache de perfis
+  ui/                        Views e componentes Tkinter (comunicacao_view [unificada com evidências], monitoramento_view, destinatarios_view, painel_fila, recortes_email, central_views, formularios, imagem_canvas, tarefas)
 edge_extension/
   manifest.json              Manifest V3 com origens restritas ao tenant configurado
   background.js              Service worker: coordena ponte HTTP, guias e sinal de conexão (10h)
@@ -94,9 +94,10 @@ tests/                       Suíte completa de testes unitários, gráficos, se
 
 ### 3.1. Conexão e Coleta do Zabbix
 1. **Conexão (10 horas):** ao clicar em *Conectar*, o `MovideskWorker` cria um pedido `{"tipo": "conectar"}` na ponte local (`127.0.0.1:18764`) e abre `/request/{token}` no Edge.
-2. A extensão valida o token via `X-NOC-Token` e renova o canal por **10 horas (`36.000` segundos / `36.000.000` ms)**, enviando um sinal de vida a cada 1 minuto via `chrome.alarms`.
+2. A extensão valida o token via `X-NOC-Token` e renova o canal por **10 horas (`36.000` segundos / `36.000.000` ms)**, enviando um sinal de vida a cada 30 segundos via `chrome.alarms`.
 3. **Coleta DOM:** `coletor.js` extrai Host, Trigger, Severity, Operational data, Time, `eventid` e tags (`Movidesk` para solicitante e tecnologia para serviço). Em lotes (até 100 eventos), busca detalhes faltantes com no máximo 2 requisições concorrentes.
-4. **Deduplicação:** `FilaIncidentes.importar()` identifica eventos por `(instancia, eventid)`. Reimportações atualizam dados preservando o ticket vinculado e colocando divergências com campos editados manualmente em `meta.atualizacoes` para decisão do operador.
+4. **Monitoramento de status (`PROBLEM` / `RESOLVED`):** quando o app solicita verificação (`Verificar selecionado` ou `Verificar fila` / automático a cada 5 min), a resposta do `sinal` entrega até 10 itens com URL HTTPS validada (`/tr_events.php?eventid=...`). O `background.js` consulta 1 alerta por vez com pausa de 1,2 s, timeout de 15 s, `redirect: "manual"` e *circuit breaker* imediato em 3xx/401/403/429/5xx, extraindo o status da tabela multicoluna *Event list* do Zabbix 5 pelo `eventid` exato.
+5. **Deduplicação:** `FilaIncidentes.importar()` identifica eventos por `(instancia, eventid)`. Reimportações atualizam dados preservando o ticket vinculado e colocando divergências com campos editados manualmente em `meta.atualizacoes` para decisão do operador.
 
 ### 3.2. Preenchimento e Retorno do Movidesk
 1. **Abertura:** o worker gera o HTML da evidência (`link_zabbix` + `img` base64), cria um pedido vinculado ao `UUID` do incidente e abre a guia local que redireciona para `{MOVIDESK_URL}/Ticket/Create`.

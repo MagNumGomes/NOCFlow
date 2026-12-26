@@ -32,13 +32,13 @@ Este manual apresenta de forma direta como instalar, configurar e operar o **NOC
 | Elemento | Função |
 |---|---|
 | **Seletor no topo** | Alterna rapidamente entre os incidentes ativos da fila. |
-| **Fila (N) / Voltar** | Abre a tabela da fila com busca, botão **Limpar filtros**, filtros por severidade/ticket/etapa e cores por criticidade (*Desastre*, *Alta*, *Média*, *Arquivado*). |
+| **Fila (N) / Voltar** | Abre a tabela da fila com busca, botão **Limpar filtros**, ordenação por coluna, filtros por severidade/ticket/etapa, cores por criticidade (*Desastre*, *Alta*, *Média*, *Arquivado*), **Arquivar**, **Remover** (individual) e **Limpar todos** (com confirmação, preservando o histórico semanal). |
 | **+ Novo** (`Ctrl+N`) | Cria um atendimento em branco sem perder os anteriores. |
-| **Faixa Zabbix** | Exibe o status visual (`● conectado` em verde por **10 horas**, `▲ expirado/sem resposta` em âmbar, `○ desconectado`), botão **Conectar / Reconectar** e **Central operacional**. |
+| **Faixa Zabbix** | Exibe o status visual (`● conectado` em verde por **10 horas**, `▲ expirado/sem resposta` em âmbar, `○ desconectado`), **Conectar / Reconectar**, atalho **Relatório semanal** e **Central**. |
 | **Aba Incidente** | Permite **Importar dados** (`Ctrl+I`), **Ler print** (`Ctrl+Shift+V`), revisar campos do alerta e abrir o evento no navegador pelo botão **`Abrir ↗`** ao lado do Link Zabbix. |
-| **Aba Comunicar** | Botões rápidos de canal (**WhatsApp** `Alt+1`, **Teams** `Alt+2`, **E-mail** `Alt+3`) com indicador `✓` quando já copiado, seleção de modelo, destinatários por empresa e prévia com imagem. |
-| **Aba Evidências** | Barra única para **Adicionar print**, **Ampliar**, **Recortar print**, **Copiar print** e **Copiar recorte**, além da escolha entre **Print completo** ou **Recorte**. |
-| **Barra Inferior** | Campo **Ticket**, botão contextual (**Criar ticket**, **Voltar ao formulário**, **Abrir ticket #…**), **Copiar mensagem / Copiar e-mail** e **Próximo**. |
+| **Aba Comunicar (unificada com Evidências)** | Botões rápidos de canal (**WhatsApp** `Alt+1`, **Teams** `Alt+2`, **E-mail** `Alt+3`) com indicador `✓`, seleção de modelo, prévia do texto à esquerda e painel **Evidência (Print)** à direita (**Copiar print**, **Copiar recorte**, **Colar print**, **Recortar**, **Ampliar** e seletor de anexo). |
+| **Aba Monitoramento** | Acompanha status `PROBLEM` / `RESOLVED` dos alertas ativos no Zabbix em segundo plano (com badge `Monitoramento (N ✓)` quando houver normalizados), filtro por status, **Auto (5 min)**, **Verificar selecionado** (1 alerta), **Verificar fila** (até 10 alertas) e **Comunicar normalização**. |
+| **Barra Inferior** | Campo **Ticket** à esquerda e botão principal contextual à direita (**Criar ticket** / **Abrir ticket #…** ou **Copiar WhatsApp** / **Copiar Teams** / **Copiar e-mail**). Detalhes e pendências do atendimento ficam no menu **`⋯`**. |
 
 ### Atalhos de Teclado
 - **`Ctrl+N`**: Novo incidente.
@@ -69,12 +69,17 @@ Este manual apresenta de forma direta como instalar, configurar e operar o **NOC
 ### Passo 3 — Comunicar (WhatsApp, Teams e E-mail)
 1. Acesse a aba **Comunicar** e clique no botão do canal desejado (**WhatsApp**, **Teams** ou **E-mail**).
 2. Escolha o **Modelo** (*Abertura normal*, *Abertura inicial*, *Acionamento inicial*, *Acionamento*, *Atualização*, *Cobrança*, *Passagem de turno*, *Normalização* ou *Encerramento*).
-3. **No canal WhatsApp:** salve seu nome uma única vez para assinar automaticamente como `Seu Nome - Equipe NOC`.
+3. **No canal WhatsApp:** salve seu nome uma única vez para assinar automaticamente como `Seu Nome - NOC Dataside`.
 4. **No canal E-mail:**
    - **Destinatários por Empresa:** cadastre empresas em **`+ Empresa`** (separando e-mails por `;`, vírgula ou quebra de linha). Se o nome da empresa constar no Servidor ou Alerta (ex.: `... - Manserv`), ela é selecionada automaticamente.
    - Clique em **`Copiar Para (N)`**, **`Copiar Cc (N)`** e **`Copiar assunto`** para colar nos campos do seu cliente de e-mail.
-   - No rodapé da prévia, escolha rapidamente **`Anexo: Print completo`** ou **`Recorte`** (ou clique em **`Recortar`** para abrir o editor de 3 faixas: *Host*, *Trigger* e *Severity*).
+   - No painel **Evidência (Print)** à direita, escolha **`Anexo: Print completo`** ou **`Recorte`**, ou use **`Copiar print`** / **`Copiar recorte`** em 1 clique para colar a imagem em qualquer comunicado.
    - Clique em **`Copiar e-mail`**: o NOCFlow copia o texto formatado com quebras de linha preservadas (`<br>` em HTML + texto puro) junto com a imagem da evidência logo abaixo.
+
+### Passo 4 — Acompanhar Normalizações (Aba Monitoramento)
+1. Com o Zabbix conectado, abra a aba **Monitoramento**.
+2. Use **Auto (5 min)** para checagem automática, **Verificar fila** (até 10 alertas pendentes por rodada, 1 por vez com pausa de 1,2 s) ou selecione uma linha e clique em **Verificar selecionado** para checar apenas 1 alerta.
+3. Quando um alerta mudar para **`🟢 RESOLVED`**, selecione-o e clique em **`Comunicar normalização`** para abrir a aba **Comunicar** já preenchida com o horário de recuperação.
 
 ---
 
@@ -86,7 +91,7 @@ Clique em **Central operacional** no topo da janela para gerenciar o turno em 5 
 2. **Acompanhamento:** linha do tempo auditável do incidente, agendamento de follow-up (**Próxima ação**), avaliação determinística de regras de cliente (**Avaliar regra**), vínculo de **Referências** externas e **Organizar relato com IA**.
 3. **Agenda:** cadastro de rotinas e verificações de dashboard do turno (*única*, *intervalo* ou *horários* com fuso e calendário). Rotinas vencidas ficam destacadas em vermelho e avisam no topo do aplicativo.
 4. **Procedimentos e IA:** busca local instantânea em arquivos Markdown validados (`indice.json`) filtrados por perfil e serviço, com opção de resumo/explicação citando fontes (`[id]`).
-5. **Diário e passagem:** geração de **Diário de bordo**, **Passagem de turno**, **Indicadores**, **Recorrência de tickets** e exportação direta para **CSV** ou **PDF**.
+5. **Diário e passagem:** geração de **Relatório semanal (7 dias)** com **Pontos de atenção** (alertas no mesmo horário diário, recorrência em ≥ 3 dias, flapping e criticidade), **Diário de bordo**, **Passagem de turno**, **Indicadores**, **Recorrência de tickets**, **Resumo executivo IA** e exportação direta para **CSV** ou **PDF**. (O relatório semanal também pode ser aberto em 1 clique pelo botão **Relatório semanal** no topo da janela principal.)
 
 ---
 
@@ -94,7 +99,7 @@ Clique em **Central operacional** no topo da janela para gerenciar o turno em 5 
 
 - **No Zabbix:** além de enviar ao app, o painel oferece **`Copiar link + imagem`**, **`Copiar Trigger - Host`**, **`Copiar chamado reconhecido`** e **`Copiar imagem Host / Trigger / Severity`**.
 - **No Movidesk:** painel no canto inferior esquerdo com **`Copiar número`**, **`Copiar ticket + assunto`** e **`Copiar template`** (número, assunto e link em linhas separadas).
-- **No WhatsApp Web:** clique no ícone da extensão **NOCFlow** na barra do Edge, informe seu nome e clique em **`Assinar mensagem em edição`** para inserir `Nome - Equipe NOC` no topo da mensagem sem enviá-la.
+- **No WhatsApp Web:** clique no ícone da extensão **NOCFlow** na barra do Edge. O popup mostra se você está no WhatsApp Web, exibe a prévia completa da assinatura (`Nome - NOC Dataside`), oferece **`Copiar assinatura`** (para colar manualmente em qualquer conversa) e **`Inserir no rascunho do WhatsApp`** (insere no início da mensagem sem enviá-la).
 
 ---
 

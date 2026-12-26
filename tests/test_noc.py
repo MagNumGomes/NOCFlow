@@ -359,7 +359,7 @@ class InterfaceTests(unittest.TestCase):
         arquivo.write_text(configuracao_original + "NOME_OPERADOR=Anterior\n", encoding="utf-8")
         self.app.definir_dados(dados_incidente())
         self.app.nome_operador.set("  João   D'Ávila  ")
-        self.assertEqual(self.app.previa.get("1.0", "1.end"), "João D'Ávila - Equipe NOC")
+        self.assertEqual(self.app.previa.get("1.0", "1.end"), "João D'Ávila - NOC Dataside")
         self.app.btn_salvar_nome.invoke()
         self.aguardar(lambda: not self.app.tarefas.callbacks)
         self.assertIn("Nome salvo", self.app.status.get())
@@ -383,13 +383,13 @@ class InterfaceTests(unittest.TestCase):
         with patch("noc.interface.pyperclip.copy") as copiar:
             self.app.copiar_comunicado("WhatsApp")
             self.aguardar(lambda: not self.app.tarefas.callbacks)
-            self.assertEqual(copiar.call_args.args[0].splitlines()[0], "João D'Ávila - Equipe NOC")
+            self.assertEqual(copiar.call_args.args[0].splitlines()[0], "João D'Ávila - NOC Dataside")
         self.app.nome_operador.set("")
         self.app.btn_salvar_nome.invoke()
         self.aguardar(lambda: not self.app.tarefas.callbacks)
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(carregar_config(Path(self.pasta.name)).nome_operador, "")
-        self.assertEqual(self.app.previa.get("1.0", "1.end"), "Equipe NOC")
+        self.assertEqual(self.app.previa.get("1.0", "1.end"), "NOC Dataside")
 
     def test_copia_recortes_em_worker_e_novo_print_limpa_selecoes(self):
         imagem = Image.new("RGB", (100, 100), "blue")
@@ -600,6 +600,16 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(self.app.fila.ativo, ids[2])
         self.app.arquivar_incidente()
         self.assertFalse(self.app.fila.obter()["meta"]["arquivado"])
+        # Limpar todos remove os incidentes da fila após confirmação, preservando no histórico semanal.
+        with patch("noc.interface.messagebox.askyesno", return_value=True):
+            self.app.limpar_fila()
+        self.assertEqual(len(self.app.fila.itens), 1)
+        self.assertEqual(self.app.obter_dados()["alerta"], "")
+        self.assertEqual(len(self.app.fila.operacional.get("historico_semanal", [])), 3)
+        # Botão de acesso rápido abre direto a aba de relatórios e gera o semanal.
+        self.app.abrir_relatorio_semanal()
+        self.assertIsNotNone(self.app.central)
+        self.assertIn("Relatório Semanal de Alertas", self.app.central.relatorio.get("1.0", "end-1c"))
 
     def test_modelos_exigem_relato_e_registram_apenas_copia_bem_sucedida(self):
         self.app.definir_dados(dados_incidente())

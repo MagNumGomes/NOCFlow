@@ -43,7 +43,7 @@ def gerar_assunto_email(dados, modelo="Abertura normal"):
 def gerar_template(d, canal, url, nome_operador="", modelo="Abertura normal", atualizacao=""):
     if modelo == "Acionamento inicial" or d.get("origem_atendimento", "") not in ("", "Zabbix"):
         identificacao = " ".join(nome_operador.split())
-        linhas = [f"{identificacao} - Equipe NOC" if identificacao else "Equipe NOC", modelo,
+        linhas = [f"{identificacao} - NOC Dataside" if identificacao else "NOC Dataside", modelo,
                   f"Ticket: {d.get('ticket') or 'em abertura'}", f"Resumo: {d.get('alerta', '')}"]
         for rotulo, campo in (("Serviço", "servico"), ("Ativo", "servidor"), ("Impacto relatado", "impacto"),
                               ("Situação", "situacao"), ("Prioridade", "prioridade"), ("Equipe", "time_resp")):
@@ -56,7 +56,7 @@ def gerar_template(d, canal, url, nome_operador="", modelo="Abertura normal", at
         return "\n".join(linhas)
     if modelo not in ("Abertura", "Abertura normal", "Abertura inicial"):
         nome = " ".join(nome_operador.split())
-        identificacao = f"{nome} - Equipe NOC" if nome else "Equipe NOC"
+        identificacao = f"{nome} - NOC Dataside" if nome else "NOC Dataside"
         link = link_ticket(url, d["ticket"]) if d.get("ticket") and d["ticket"].isascii() and d["ticket"].isdigit() and len(d["ticket"]) <= 30 else ""
         introducao = {"Atualização": "Atualização do atendimento", "Acionamento": "Acionamento de equipe",
                       "Normalização": "Normalização do incidente", "Encerramento": "Encerramento do acompanhamento"}.get(modelo, modelo)
@@ -73,7 +73,7 @@ def gerar_template(d, canal, url, nome_operador="", modelo="Abertura normal", at
         return "Prezados,\n\n" + "\n".join(linhas)
     if canal == "WhatsApp":
         nome = " ".join(nome_operador.split())
-        identificacao = f"{nome} - Equipe NOC" if nome else "Equipe NOC"
+        identificacao = f"{nome} - NOC Dataside" if nome else "NOC Dataside"
         cabecalho = f"{identificacao}\n{obter_saudacao()}," if modelo in ("Abertura", "Abertura inicial") else identificacao
         return f"""{cabecalho}
 

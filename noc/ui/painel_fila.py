@@ -7,7 +7,7 @@ from ..atendimento import ETAPAS, etapa_incidente, normalizar, severidade_padrao
 
 
 class PainelFila(ttk.Frame):
-    def __init__(self, pai, ao_selecionar, ao_proximo, ao_arquivar):
+    def __init__(self, pai, ao_selecionar, ao_arquivar, ao_remover=None, ao_limpar_tudo=None):
         super().__init__(pai, padding=(16, 0, 16, 6))
         self.ao_selecionar = ao_selecionar
         self.itens = []
@@ -15,6 +15,9 @@ class PainelFila(ttk.Frame):
         self.bloqueado = False
         self.filtro_after = None
         self.registros = {}
+        self.ordem_coluna = None
+        self.ordem_reversa = False
+        self.resumo_base = ""
         self.busca = tk.StringVar(self)
         self.severidade = tk.StringVar(self, "Todas as severidades")
         self.ticket = tk.StringVar(self, "Todos os tickets")
@@ -43,7 +46,7 @@ class PainelFila(ttk.Frame):
         colunas = ("servidor", "alerta", "severidade", "horario", "etapa", "ticket")
         self.lista = ttk.Treeview(area, columns=colunas, show="headings", height=8, selectmode="browse")
         for coluna, rotulo, largura in zip(colunas, ("Servidor", "Alerta", "Severidade", "Horário", "Etapa", "Ticket"), (160, 220, 90, 140, 170, 75), strict=True):
-            self.lista.heading(coluna, text=rotulo)
+            self.lista.heading(coluna, text=rotulo, command=lambda c=coluna: self.ordenar_por(c))
             self.lista.column(coluna, width=largura, minwidth=60, stretch=True)
         self.lista.tag_configure("desastre", background="#fef2f2", foreground="#991b1b")
         self.lista.tag_configure("alta", background="#fff7ed", foreground="#9a3412")
@@ -62,10 +65,23 @@ class PainelFila(ttk.Frame):
         rodape = ttk.Frame(self)
         rodape.pack(fill="x", pady=(4, 0))
         ttk.Label(rodape, textvariable=self.contadores, style="Discreto.TLabel").pack(side="left", fill="x", expand=True)
-        self.btn_arquivar = ttk.Button(rodape, text="Arquivar", command=ao_arquivar)
-        self.btn_arquivar.pack(side="right")
-        self.btn_proximo = ttk.Button(rodape, text="Próximo pendente", command=ao_proximo)
-        self.btn_proximo.pack(side="right", padx=6)
+        self.btn_limpar_tudo = ttk.Button(rodape, text="Limpar todos", style="Perigo.TButton", command=ao_limpar_tudo)
+        if ao_limpar_tudo:
+            self.btn_limpar_tudo.pack(side="right", padx=(6, 0))
+        self.btn_remover = ttk.Button(rodape, text="Remover", style="Perigo.TButton", command=ao_remover)
+        if ao_remover:
+            self.btn_remover.pack(side="right", padx=(6, 0))
+        self.btn_arquivar = ttk.Button(rodape, text="Arquivar", style="Compacto.TButton", command=ao_arquivar)
+        self.btn_arquivar.pack(side="right", padx=(6, 0))
+        ttk.Separator(self, orient="horizontal").pack(fill="x", pady=(6, 0))
+
+    def ordenar_por(self, coluna):
+        if self.ordem_coluna == coluna:
+            self.ordem_reversa = not self.ordem_reversa
+        else:
+            self.ordem_coluna = coluna
+            self.ordem_reversa = False
+        self.filtrar()
 
     def limpar_filtros(self):
         self.busca.set("")
@@ -84,7 +100,8 @@ class PainelFila(ttk.Frame):
         ativos = [i for i in itens if not i["meta"].get("arquivado")]
         aguardando = sum(etapa_incidente(i) == "Aguardando ticket" for i in ativos)
         prontos = sum(etapa_incidente(i) == "Pronto para comunicar" for i in ativos)
-        self.contadores.set(f"{len(ativos)} ativos · {aguardando} aguardando · {prontos} prontos")
+        self.resumo_base = f"{len(ativos)} ativos · {aguardando} aguardando · {prontos} prontos"
+        self.contadores.set(self.resumo_base)
         atual = next((i for i in itens if i["id"] == ativo), None)
         self.btn_arquivar.configure(text="Reabrir" if atual and atual["meta"].get("arquivado") else "Arquivar")
         self.filtrar()
@@ -123,14 +140,27 @@ class PainelFila(ttk.Frame):
             mostrar &= self.ticket.get() == "Todos os tickets" or bool(d.get("ticket")) == (self.ticket.get() == "Com ticket")
             mostrar &= (self.etapa.get() == "Todos" or (self.etapa.get() == "Ativos" and not meta.get("arquivado")) or self.etapa.get() == etapa)
             if mostrar:
-                visiveis.append(identificador)
+                visiveis.append((identificador, valores))
             else:
                 self.lista.detach(identificador)
+        if self.ordem_coluna is not None:
+            colunas = ("servidor", "alerta", "severidade", "horario", "etapa", "ticket")
+            idx = colunas.index(self.ordem_coluna)
+            peso_sev = {"Desastre": 0, "Alta": 1, "Média": 2, "Aviso": 3, "Informação": 4, "Não classificado": 5, "Não informado": 6}
+            visiveis.sort(
+                key=lambda par: peso_sev.get(par[1][idx], 9) if self.ordem_coluna == "severidade" else normalizar(par[1][idx]),
+                reverse=self.ordem_reversa,
+            )
+        ids_visiveis = [identificador for identificador, _ in visiveis]
         atuais = self.lista.get_children()
-        for indice, identificador in enumerate(visiveis):
+        for indice, identificador in enumerate(ids_visiveis):
             if indice >= len(atuais) or atuais[indice] != identificador:
                 self.lista.move(identificador, "", indice)
-        if self.ativo in visiveis:
+        filtro_ativo = bool(self.busca.get().strip()) or self.severidade.get() != "Todas as severidades" or self.ticket.get() != "Todos os tickets" or self.etapa.get() not in ("Ativos", "Todos")
+        if self.resumo_base:
+            extra = f" · Exibindo {len(ids_visiveis)} de {len(self.itens)}" if filtro_ativo or len(ids_visiveis) != len(self.itens) else ""
+            self.contadores.set(f"{self.resumo_base}{extra}")
+        if self.ativo in ids_visiveis:
             if self.lista.selection() != (self.ativo,):
                 self.lista.selection_set(self.ativo)
                 self.lista.see(self.ativo)
@@ -144,7 +174,7 @@ class PainelFila(ttk.Frame):
 
     def bloquear(self, bloqueado):
         self.bloqueado = bloqueado
-        for botao in (self.btn_arquivar, self.btn_proximo):
+        for botao in (self.btn_arquivar, self.btn_remover, self.btn_limpar_tudo):
             botao.configure(state="disabled" if bloqueado else "normal")
 
     def encerrar(self):

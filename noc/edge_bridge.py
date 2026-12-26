@@ -107,6 +107,7 @@ class Pedido:
     eventos: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=128))
     conectado: threading.Event = field(default_factory=threading.Event)
     ultimo_sinal: float = field(default_factory=time.monotonic)
+    verificacao_pendente: list | None = None
 
 
 class ServidorLimitado(ThreadingHTTPServer):
@@ -249,6 +250,26 @@ Instale a extensão no mesmo perfil do Edge em que você usa o Movidesk e tente 
                         mensagem = importar_eventos(evento.get("payload"))
                     elif tipo == "sinal" and pedido.dados.get("tipo") == "conectar":
                         mensagem = ""
+                    elif tipo == "status_zabbix" and pedido.dados.get("tipo") == "conectar":
+                        resultados = evento.get("resultados")
+                        permitidos_status = ("problem", "resolved", "sessao_expirada", "erro", "desconhecido")
+                        if not isinstance(resultados, list) or not 1 <= len(resultados) <= 20:
+                            raise ValueError()
+                        validados = []
+                        for r in resultados:
+                            if (not isinstance(r, dict)
+                                    or not isinstance(r.get("id"), str) or not r["id"] or len(r["id"]) > 64
+                                    or r.get("status") not in permitidos_status
+                                    or not isinstance(r.get("resolvido_em", ""), str) or len(r.get("resolvido_em", "")) > 100
+                                    or not isinstance(r.get("motivo", ""), str) or len(r.get("motivo", "")) > 300):
+                                raise ValueError()
+                            validados.append({
+                                "id": r["id"],
+                                "status": r["status"],
+                                "resolvido_em": r.get("resolvido_em", "").strip(),
+                                "motivo": r.get("motivo", "").strip(),
+                            })
+                        mensagem = validados
                     elif tipo == "ticket" and pedido.dados.get("url"):
                         ticket, link = evento.get("ticket", ""), evento.get("url", "")
                         if not isinstance(ticket, str) or not ticket.isascii() or not ticket.isdigit() or len(ticket) > 30 or not isinstance(link, str):
@@ -273,6 +294,7 @@ Instale a extensão no mesmo perfil do Edge em que você usa o Movidesk e tente 
                             mensagem = {"mensagem": mensagem, "campos": campos}
                     else:
                         raise ValueError()
+                    resposta_json = {"ok": True}
                     with ponte.lock:
                         if ponte.pedidos.get(pedido.token) is not pedido or pedido.expira <= time.monotonic():
                             self.responder(404, '{"erro":"Pedido expirado ou desconhecido."}')
@@ -280,7 +302,10 @@ Instale a extensão no mesmo perfil do Edge em que você usa o Movidesk e tente 
                         pedido.eventos.put_nowait((tipo, mensagem))
                         pedido.conectado.set()
                         pedido.ultimo_sinal = time.monotonic()
-                    self.responder(200, '{"ok":true}')
+                        if tipo == "sinal" and pedido.verificacao_pendente:
+                            resposta_json["verificar"] = pedido.verificacao_pendente
+                            pedido.verificacao_pendente = None
+                    self.responder(200, json.dumps(resposta_json, ensure_ascii=False))
                 except queue.Full:
                     self.responder(429, '{"erro":"Fila ocupada. Tente novamente."}')
                 except (TimeoutError, ConnectionError):

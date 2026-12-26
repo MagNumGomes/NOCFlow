@@ -1,12 +1,139 @@
-body { width: 320px; margin: 14px; font: 13px "Segoe UI", sans-serif; color: #182230; background: #f6f7f9; }
-h1 { font-size: 16px; margin: 0 0 10px; color: #182230; }
-label { display: block; font-size: 12px; color: #475467; font-weight: 600; margin-bottom: 4px; }
-input, button { box-sizing: border-box; width: 100%; padding: 8px 10px; margin-top: 6px; border-radius: 6px; font: inherit; }
-input { border: 1px solid #d0d5dd; background: #ffffff; color: #182230; outline: none; }
-input:focus { border-color: #215dcc; box-shadow: 0 0 0 2px rgba(33, 93, 204, 0.15); }
-button { cursor: pointer; border: 1px solid #d0d5dd; background: #ffffff; color: #344054; font-weight: 600; transition: background 0.15s; }
+body {
+  width: 340px;
+  margin: 0;
+  padding: 14px;
+  font: 13px "Segoe UI", sans-serif;
+  color: #182230;
+  background: #f6f7f9;
+}
+
+.topo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+h1 {
+  font-size: 15px;
+  margin: 0;
+  color: #182230;
+}
+
+.badge {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.badge-ok { background: #ecfdf3; color: #15803d; border: 1px solid #abefc6; }
+.badge-aviso { background: #fffbeb; color: #b45309; border: 1px solid #fedf89; }
+.badge-neutro { background: #eef2f6; color: #475467; border: 1px solid #d0d5dd; }
+
+.bloco {
+  margin-bottom: 10px;
+}
+
+.bloco-assinatura {
+  background: #ffffff;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+label, .rotulo-mini {
+  display: block;
+  font-size: 11px;
+  color: #475467;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+
+.linha {
+  display: flex;
+  gap: 6px;
+}
+
+input, button {
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font: inherit;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #d0d5dd;
+  background: #ffffff;
+  color: #182230;
+  outline: none;
+}
+
+input:focus {
+  border-color: #215dcc;
+  box-shadow: 0 0 0 2px rgba(33, 93, 204, 0.15);
+}
+
+button {
+  cursor: pointer;
+  border: 1px solid #d0d5dd;
+  background: #ffffff;
+  color: #344054;
+  font-weight: 600;
+  transition: background 0.15s;
+}
+
 button:hover:not(:disabled) { background: #eef2f6; }
-#assinar { background: #215dcc; border-color: #215dcc; color: #ffffff; margin-top: 8px; }
-#assinar:hover:not(:disabled) { background: #194ba8; }
-p { line-height: 1.4; color: #667085; font-size: 12px; margin: 8px 0 4px; }
-#status { font-weight: 600; color: #182230; min-height: 18px; }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.btn-principal {
+  width: 100%;
+  background: #215dcc;
+  border-color: #215dcc;
+  color: #ffffff;
+}
+
+.btn-principal:hover:not(:disabled) { background: #194ba8; }
+
+.bloco-assinatura .btn-secundario {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.previa-box {
+  font-size: 13px;
+  font-weight: 600;
+  color: #182230;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  padding: 8px 10px;
+  user-select: all;
+  word-break: break-word;
+}
+
+.dica {
+  line-height: 1.4;
+  color: #667085;
+  font-size: 11px;
+  margin: 6px 0 0;
+}
+
+.status {
+  display: none;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 6px;
+  margin-top: 6px;
+}
+
+.status.visivel { display: block; }
+.status-ok { background: #ecfdf3; color: #15803d; border: 1px solid #abefc6; }
+.status-erro { background: #fef2f2; color: #b42318; border: 1px solid #fecdca; }
+.status-aviso { background: #fffbeb; color: #b45309; border: 1px solid #fedf89; }

@@ -84,6 +84,13 @@ class MovideskWorker(threading.Thread):
                                 self.pendentes[token] = (pedido, dados["_destino"])
                     elif dados.get("_conectar"):
                         self.conectar(operacao)
+                    elif dados.get("_verificar_status"):
+                        conexao = next((p for p, i in self.pendentes.values() if i is None and p.expira > time.monotonic()), None)
+                        if conexao is None:
+                            self.eventos.put(("status_zabbix_aviso", None, "Conecte o Zabbix primeiro para verificar o status."))
+                        else:
+                            with self.ponte.lock:
+                                conexao.verificacao_pendente = list(dados.get("itens", []))[:10]
                     elif dados.get("_retomar"):
                         self.retomar(operacao, dados["_incidente_id"])
                     elif self.preencher(operacao, dados):
@@ -116,6 +123,8 @@ class MovideskWorker(threading.Thread):
                     break
                 if tipo == "importar":
                     self.eventos.put(("zabbix_importado", None, mensagem))
+                elif tipo == "status_zabbix":
+                    self.eventos.put(("status_zabbix", None, mensagem))
                 elif tipo == "ticket":
                     self.eventos.put(("ticket_recebido", incidente, mensagem))
                     remover = True

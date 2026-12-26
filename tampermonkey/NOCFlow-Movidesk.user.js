@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NOCFlow - Movidesk - Local
 // @namespace    nocflow
-// @version      2.3.0
+// @version      2.4.0
 // @description  Copia número, assunto, link e template sem polling periódico
 // @match        https://empresa.movidesk.com/*
 // @grant        none

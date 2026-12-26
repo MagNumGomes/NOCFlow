@@ -4,7 +4,13 @@ from pathlib import Path
 
 from noc.exportacao_pdf import exportar_pdf
 from noc.incidentes import FilaIncidentes
-from noc.recorrencia import analisar_recorrencia, formatar_recorrencia
+from noc.recorrencia import (
+    analisar_recorrencia,
+    analisar_semanal,
+    formatar_recorrencia,
+    formatar_semanal,
+    registrar_historico_semanal,
+)
 
 
 def item(ticket, alerta="Falha de conexão", **dados):
@@ -77,3 +83,34 @@ class RecorrenciaTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 exportar_pdf(caminho, " ")
             self.assertGreater(caminho.stat().st_size, 0)
+
+    def test_relatorio_semanal_detecta_horario_fixo_diario_flapping_e_criticidade(self):
+        # 1. Alerta que cai todo dia perto da meia-noite (virada de dia: 23:55, 00:05, 00:10) -> Horário Fixo + Recorrência diária
+        itens = [
+            item("101", "Backup CPU > 90%", servidor="srv-db-01", severidade="Average", servico="SQL Server", horario="2030-01-02 23:55:00"),
+            item("102", "Backup CPU > 90%", servidor="srv-db-01", severidade="Average", servico="SQL Server", horario="2030-01-04 00:05:00"),
+            item("103", "Backup CPU > 90%", servidor="srv-db-01", severidade="Average", servico="SQL Server", horario="2030-01-05 00:10:00"),
+            # 2. Flapping no mesmo dia (3x)
+            item("201", "Interface down", servidor="fw-01", severidade="Warning", horario="2030-01-06 10:00:00"),
+            item("202", "Interface down", servidor="fw-01", severidade="Warning", horario="2030-01-06 11:30:00"),
+            item("203", "Interface down", servidor="fw-01", severidade="Warning", horario="2030-01-06 14:15:00"),
+            # 3. Criticidade alta repetida (2x Desastre)
+            item("301", "Host indisponível", servidor="srv-core", severidade="Disaster", horario="2030-01-03 08:00:00"),
+            item("302", "Host indisponível", servidor="srv-core", severidade="Disaster", horario="2030-01-06 16:00:00"),
+            # 4. Evento isolado (não deve virar ponto de atenção)
+            item("401", "Aviso isolado", servidor="srv-app", severidade="Warning", horario="2030-01-06 09:00:00"),
+        ]
+        # Testa também preservação via histórico leve após remoção da fila
+        operacional = {}
+        registrar_historico_semanal(operacional, itens[:3], em="2030-01-07T12:00:00+00:00")
+        rel = analisar_semanal(itens[3:], operacional["historico_semanal"], dias=7, em="2030-01-07T12:00:00+00:00")
+        self.assertEqual(rel["tickets_distintos"], 9)
+        self.assertEqual(len(rel["pontos_atencao"]), 3)
+        self.assertEqual(len(rel["demais"]), 1)
+        texto = formatar_semanal(rel)
+        self.assertIn("HORÁRIO FIXO", texto)
+        self.assertIn("RECORRÊNCIA DIÁRIA: 3/7 dias", texto)
+        self.assertIn("RAJADA / FLAPPING: 3x no mesmo dia", texto)
+        self.assertIn("CRITICIDADE ALTA REPETIDA: Desastre · 2x", texto)
+        self.assertIn("srv-db-01 — Backup CPU > 90%", texto)
+        self.assertIn("Aviso isolado", texto)

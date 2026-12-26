@@ -1,5 +1,22 @@
 # Histórico de versões
 
+## [2.4.0]
+
+### Adicionado
+- Aba **Monitoramento** para acompanhar em segundo plano o status `PROBLEM` / `RESOLVED` dos alertas ativos no Zabbix 5 (via sessão do Edge, sem aba aberta), com modo automático (5 min), **Verificar selecionado** (1 alerta por vez), **Verificar fila** (lote de até 10 alertas com pausa de 1,2 s, timeout de 15 s e *circuit breaker*), badge `Monitoramento (N ✓)` e atalho **Comunicar normalização**.
+- **Relatório semanal (7 dias)** com detecção automática de **Pontos de atenção** (horário fixo diário, recorrência em ≥ 3 dias, flapping e severidade crítica), botão de acesso rápido **Relatório semanal** no topo do aplicativo e suporte no **Resumo executivo IA**.
+- Exclusão individual (`Remover`, com opção de desfazer) e limpeza completa da fila (`Limpar todos`, com confirmação e preservação do histórico semanal).
+- Prévia ao vivo da assinatura completa (`Nome - NOC Dataside`), badge de contexto e botão **Copiar assinatura** no popup da extensão do navegador.
+
+### Alterado
+- Interface principal simplificada para 3 abas (`Incidente`, `Comunicar` e `Monitoramento`), unificando **Comunicar + Evidências** lado a lado na mesma tela.
+- Removidos botões redundantes (**Próximo** / **Próximo pendente**) e movido **Atendimento / Pendências** para o menu secundário `⋯`.
+- Assinatura padrão nos comunicados e na extensão alterada de `Equipe NOC` para **`NOC Dataside`**.
+
+### Corrigido
+- Estabilização de chamadas AJAX no preenchimento do Movidesk para evitar que o campo **Serviço** seja desmarcado ao final do carregamento da página.
+- Fallback via `ClipboardEvent("paste")` no `whatsapp.js` para maior compatibilidade com o editor Lexical do WhatsApp Web.
+
 ## [2.3.0]
 
 ### Adicionado
